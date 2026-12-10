@@ -1,0 +1,39 @@
+generate:
+  name: Generate proposal
+  description: Scan the next 21 days and propose missing weekday dinners and weekend breakfasts, lunches and dinners without changing Grocy.
+  fields:
+    start_date:
+      name: Start date
+      selector:
+        date:
+    replace_proposal_id:
+      description: Required to revise an existing pending proposal.
+      selector:
+        text:
+    feedback:
+      selector:
+        text:
+          multiline: true
+approve:
+  name: Approve proposal
+  description: Apply the exact pending proposal to currently empty Grocy meal slots.
+  fields:
+    proposal_id:
+      required: true
+      selector:
+        text:
+reject:
+  name: Reject proposal
+  fields:
+    proposal_id:
+      required: true
+      selector:
+        text:
+acknowledge_reconciliation:
+  name: Acknowledge reconciliation
+  description: Clear the interrupted-apply lock only after manually checking Grocy and the recorded applied/in-flight entries.
+  fields:
+    proposal_id:
+      required: true
+      selector:
+        text:

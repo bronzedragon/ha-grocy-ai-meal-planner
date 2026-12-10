@@ -1,0 +1,98 @@
+# Copy to /config/packages/grocy_ai_meal_planner.yaml if packages are enabled.
+grocy_ai_meal_planner:
+  grocy_url: !secret grocy_api_url
+  grocy_api_key: !secret grocy_api_key
+  llm_url: !secret grocy_ai_llm_url
+  model: qwen2.5:1.5b
+  servings: 3
+  # Optional: restrict each section to actual Grocy recipe IDs.
+  # recipe_ids:
+  #   Breakfast: [1, 2]
+  #   Lunch: [3, 4]
+  #   Dinner: [5, 6, 7]
+  preferences: >-
+    Prefer inexpensive meals, variety, and existing stock. Plan two vegetarian
+    dinners and two easy microwave-friendly options per week if available.
+    Use perishable ingredients early. Avoid unnecessary repeats.
+
+automation:
+  - id: grocy_ai_weekly_proposal
+    alias: Grocy AI - Weekly rolling 21-day proposal
+    triggers:
+      - trigger: time
+        at: '10:00:00'
+    conditions:
+      - condition: time
+        weekday: [sun]
+      - condition: template
+        value_template: >-
+          {{ states('sensor.grocy_ai_meal_plan') in
+             ['idle', 'applied', 'rejected', 'no_changes', 'reconciled'] }}
+    actions:
+      - action: grocy_ai_meal_planner.generate
+    mode: single
+
+  # Optional: replace notify.mobile_app_your_phone with your actual service.
+  - id: grocy_ai_notify_proposal
+    alias: Grocy AI - Send review notification
+    triggers:
+      - trigger: state
+        entity_id: sensor.grocy_ai_meal_plan
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ trigger.to_state is not none and trigger.to_state.state == 'pending'
+             and (trigger.from_state is none or
+               trigger.from_state.attributes.get('proposal_id') !=
+               trigger.to_state.attributes.get('proposal_id')) }}
+    actions:
+      - variables:
+          pid: "{{ trigger.to_state.attributes.proposal_id }}"
+      - action: notify.mobile_app_your_phone
+        data:
+          title: Grocy — review proposed meals
+          message: >-
+            {{ trigger.to_state.attributes.count }} meals proposed from
+            {{ trigger.to_state.attributes.start_date }} through
+            {{ trigger.to_state.attributes.end_date }}. Open the HA dashboard
+            or persistent notification to review the complete plan before approving.
+          data:
+            tag: grocy-ai-meal-plan
+            actions:
+              - action: "{{ 'GROCY_APPROVE_' ~ pid }}"
+                title: Approve plan
+                authenticationRequired: true
+              - action: "{{ 'GROCY_REJECT_' ~ pid }}"
+                title: Reject plan
+                authenticationRequired: true
+    mode: queued
+
+  - id: grocy_ai_handle_approval
+    alias: Grocy AI - Handle mobile approval
+    triggers:
+      - trigger: event
+        event_type: mobile_app_notification_action
+    conditions:
+      - condition: state
+        entity_id: sensor.grocy_ai_meal_plan
+        state: pending
+      - condition: template
+        value_template: >-
+          {% set pid = state_attr('sensor.grocy_ai_meal_plan','proposal_id') %}
+          {{ trigger.event.data.get('action') in
+             ['GROCY_APPROVE_' ~ pid, 'GROCY_REJECT_' ~ pid] }}
+    actions:
+      - variables:
+          event_action: "{{ trigger.event.data.action }}"
+          pid: "{{ event_action.split('_', 2)[2] }}"
+      - choose:
+          - conditions: "{{ event_action.startswith('GROCY_APPROVE_') }}"
+            sequence:
+              - action: grocy_ai_meal_planner.approve
+                data:
+                  proposal_id: "{{ pid }}"
+        default:
+          - action: grocy_ai_meal_planner.reject
+            data:
+              proposal_id: "{{ pid }}"
+    mode: queued

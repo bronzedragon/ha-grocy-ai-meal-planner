@@ -1,0 +1,14 @@
+{
+  "domain": "grocy_ai_meal_planner",
+  "name": "Grocy AI Meal Planner",
+  "version": "0.1.1",
+  "documentation": "https://github.com/bronzedragon/ha-grocy-ai-meal-planner",
+  "issue_tracker": "https://github.com/bronzedragon/ha-grocy-ai-meal-planner/issues",
+  "codeowners": [
+    "@bronzedragon"
+  ],
+  "dependencies": [],
+  "requirements": [],
+  "iot_class": "local_polling",
+  "integration_type": "service"
+}

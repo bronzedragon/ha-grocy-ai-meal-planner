@@ -1,0 +1,25 @@
+# Add as a manual dashboard card.
+type: markdown
+title: Grocy AI Meal Plan
+content: >-
+  **Status:** {{ states('sensor.grocy_ai_meal_plan') }}
+
+  **Window:** {{ state_attr('sensor.grocy_ai_meal_plan','start_date') or '—' }}
+  – {{ state_attr('sensor.grocy_ai_meal_plan','end_date') or '—' }}
+
+  **Already planned:** {{ state_attr('sensor.grocy_ai_meal_plan','occupied_count') or 0 }} /
+  {{ state_attr('sensor.grocy_ai_meal_plan','eligible_count') or 0 }} eligible slots
+
+  **Proposed:** {{ state_attr('sensor.grocy_ai_meal_plan','count') or 0 }}
+
+  {% set rows = state_attr('sensor.grocy_ai_meal_plan','entries') or [] %}
+
+  **Proposal:** {{ state_attr('sensor.grocy_ai_meal_plan','proposal_id') or 'None' }}
+
+  {% for r in rows %}
+
+  - **{{ r.day }} — {{ r.section }}:** {{ r.recipe }} ({{ r.recipe_servings }} servings)
+
+  {% endfor %}
+
+  Review the recipe quantities in Grocy before approval. Existing meal slots are preserved.

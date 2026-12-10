@@ -1,2 +1,63 @@
-# ha-grocy-ai-meal-planner
-Local AI-powered meal planning for Home Assistant and Grocy, featuring inventory-aware recipe selection, configurable planning constraints, and human-approved meal plan synchronization using Ollama-compatible LLMs.
+# Grocy AI Meal Planner
+
+Version 0.1.1 — first development draft
+
+Local AI-powered meal planning for Home Assistant and Grocy. Uses an Ollama-compatible server, including Hailo-Ollama. The LLM selects existing recipe IDs only and receives no Grocy API credentials or write tools. The integration creates approved meal entries without consuming stock, modifying recipes or creating shopping lists.
+
+## Planning policy
+
+A rolling 21-day window starts tomorrow by default. An optional manual start date can override this. Monday through Friday: Dinner only. Saturday and Sunday: Breakfast, Lunch and Dinner. Maximum 33 eligible meal slots (11 per week). Existing entries of any type occupy their date and meal section; partially planned weekends receive only missing meals. A fully occupied window results in no_changes, no LLM request and no new review notification.
+
+The example automation runs Sundays at 10:00 AM in the HA local timezone. It does not replace an outstanding proposal. On a normally completed weekly cycle only 11 new slots need filling, plus any gaps.
+
+## Installation
+
+1. Copy custom_components/grocy_ai_meal_planner into /config/custom_components/.
+2. Copy examples/package.yaml into /config/packages/ if packages are enabled, or merge the relevant YAML manually. Replace the notify.mobile_app_your_phone placeholder with your notification action, or remove the optional mobile automations.
+3. Add these entries to secrets.yaml, using your own reachable URLs and API key:
+
+~~~yaml
+grocy_api_url: http://your-grocy-host/api
+grocy_api_key: YOUR_GROCY_API_KEY
+grocy_ai_llm_url: http://your-ollama-host:8000
+~~~
+
+Use a direct Grocy API URL accessible from HA Core, not browser-only authenticated ingress. Keep credentials private and use HTTPS where configured. Do not expose these services to the public internet.
+
+4. Check HA configuration and restart.
+5. Add the optional Markdown review card from examples/dashboard.yaml.
+6. Call grocy_ai_meal_planner.generate in Developer Tools > Actions. Review all meals and servings before approval.
+
+The Grocy meal sections must be named Breakfast, Lunch and Dinner. The integration discovers their IDs. Optional recipe_ids allowlists restrict recipe selection per section. Preferences are soft prompts only.
+
+## Approval and revision
+
+Use the mobile notification or Developer Tools action:
+
+~~~yaml
+action: grocy_ai_meal_planner.approve
+data:
+  proposal_id: "COPY_CURRENT_PROPOSAL_ID"
+~~~
+
+Reject with grocy_ai_meal_planner.reject and the pending ID. Revise using generate with replace_proposal_id and optional feedback. A successful revision produces a new ID. Approval rechecks the recipe, section and occupancy before writing, and rechecks occupancy immediately before each POST. No Grocy writes happen during generation.
+
+If writes are interrupted, inspect the saved applied and in_flight attributes on sensor.grocy_ai_meal_plan and reconcile Grocy manually. Only then call acknowledge_reconciliation with the proposal ID. There is no automatic rollback or retry of ambiguous writes. Restart during apply enters needs_review.
+
+## Upgrade from the earlier 0.1.0 prototype
+
+Reject pending proposals and reconcile interrupted writes first. Remove the old sections YAML option; the weekday/weekend policy replaces it. Update the package and dashboard examples while preserving your secrets and actual notification service.
+
+## Limitations
+
+Inventory ranking is approximate: ingredient presence and near-expiry hints, not quantity, nested recipes, unit conversion, prices, reservations, nutrition or dietary guarantees. Use curated recipes and review quantities and dietary suitability. The model receives up to 16 candidate recipes per seven-slot batch. Small-model output and context capacity need live testing. There is no transaction across Grocy writes, so concurrent manual editing can race with the occupancy checks; avoid edits during application.
+
+This is a YAML-configured prototype with persistent HA storage and a state-machine sensor, not an entity-registry sensor or UI config flow. Test against a disposable Grocy instance first. Live Home Assistant, Grocy, Hailo-Ollama and mobile notification behavior have not been verified.
+
+## Development
+
+Run python -m unittest discover -s tests -v from the repository root. Pure Python tests cover scheduling, occupied slots, rolling overlap, model response validation and inventory ranking. They do not test live API requests or persistence.
+
+Future milestones: config and options flow, quantity-aware stock planning, recipe classification, cost/shopping suggestions, dedicated review UI, partial approval, leftovers and batch cooking, optional Grocy Meal Sections interoperability.
+
+MIT license.
