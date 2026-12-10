@@ -1,6 +1,6 @@
 import importlib.util
 from pathlib import Path
-from datetime import date
+from datetime import date, timedelta
 import unittest
 
 spec = importlib.util.spec_from_file_location('planner',Path(__file__).parents[1]/'custom_components/grocy_ai_meal_planner/planner.py')
@@ -31,6 +31,35 @@ class TestPlanner(unittest.TestCase):
         existing = [{'day':d,'section_id':s} for d,s in full]
         self.assertEqual(p.slots(start,21,sections,existing),[])
         self.assertEqual(len(p.slots(date(2026,12,15),21,sections,existing)),11)
+
+    def test_all_start_weekdays_and_year_boundary(self):
+        sections = {'Breakfast': 12, 'Lunch': 13, 'Dinner': 11}
+        for offset in range(7):
+            start = date(2026, 12, 27) + timedelta(days=offset)
+            with self.subTest(start=start):
+                full = p.slots(start, p.PLANNING_DAYS, sections, [])
+                self.assertEqual(len(full), 33)
+                self.assertEqual(len(set(full)), 33)
+                self.assertEqual(full[0][0], start.isoformat())
+                self.assertEqual(full[-1][0], (start + timedelta(days=20)).isoformat())
+                for day, sid in full:
+                    if date.fromisoformat(day).weekday() < 5:
+                        self.assertEqual(sid, 11)
+
+    def test_existing_rows_outside_window_and_sections(self):
+        sections = {'Breakfast': 2, 'Lunch': 3, 'Dinner': 1}
+        start = date(2026, 12, 8)
+        existing = [
+            {'day': '2026-12-07', 'section_id': '1'},
+            {'day': '2026-12-29', 'section_id': '1'},
+            {'day': '2026-12-12', 'section_id': '4'},
+            {'day': '2026-12-12 00:00:00', 'section_id': '2'},
+        ]
+        result = p.slots(start, 21, sections, existing)
+        self.assertEqual(len(result), 32)
+        self.assertNotIn(('2026-12-12', 2), result)
+        self.assertIn(('2026-12-12', 3), result)
+        self.assertIn(('2026-12-12', 1), result)
 
     def test_parse(self):
         self.assertEqual(p.parse_choices('\x60\x60\x60json\n[1,2]\n\x60\x60\x60',2,{1,2}),[1,2])

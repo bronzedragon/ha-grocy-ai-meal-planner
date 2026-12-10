@@ -1,6 +1,8 @@
 # Grocy AI Meal Planner
 
-Version 0.1.1 — first development draft
+Version 0.1.2 — development preview
+
+[![HACS / Marketplace validation](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hacs.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hacs.yml) [![Hassfest](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hassfest.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hassfest.yml) [![Planner tests](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/tests.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/tests.yml)
 
 Local AI-powered meal planning for Home Assistant and Grocy. Uses an Ollama-compatible server, including Hailo-Ollama. The LLM selects existing recipe IDs only and receives no Grocy API credentials or write tools. The integration creates approved meal entries without consuming stock, modifying recipes or creating shopping lists.
 
@@ -12,7 +14,13 @@ The example automation runs Sundays at 10:00 AM in the HA local timezone. It doe
 
 ## Installation
 
-1. Copy custom_components/grocy_ai_meal_planner into /config/custom_components/.
+### Install using Marketplace / HACS (custom repository)
+
+Add `https://github.com/bronzedragon/ha-grocy-ai-meal-planner` as a custom repository of type Integration. Install Grocy AI Meal Planner from the default branch until a versioned release is available. This is not yet listed in the public catalog. Complete steps 2–6 below after installation; Marketplace/HACS installs the integration files, not the examples. Download the example YAML files separately. YAML configuration is required; a UI config flow is not available yet.
+
+### Manual installation and configuration
+
+1. Copy custom_components/grocy_ai_meal_planner into /config/custom_components/ (skip if already installed using Marketplace/HACS).
 2. Copy examples/package.yaml into /config/packages/ if packages are enabled, or merge the relevant YAML manually. Replace the notify.mobile_app_your_phone placeholder with your notification action, or remove the optional mobile automations.
 3. Add these entries to secrets.yaml, using your own reachable URLs and API key:
 
@@ -55,6 +63,11 @@ Inventory ranking is approximate: ingredient presence and near-expiry hints, not
 This is a YAML-configured prototype with persistent HA storage and a state-machine sensor, not an entity-registry sensor or UI config flow. Test against a disposable Grocy instance first. Live Home Assistant, Grocy, Hailo-Ollama and mobile notification behavior have not been verified.
 
 ## Development
+
+GitHub Actions run HACS/Marketplace validation, Hassfest, and dependency-free planner tests on pushes, pull requests and manual dispatch. The two integration validators also run nightly. The unit tests run on Python 3.12, 3.13 and 3.14; this matrix does not establish a minimum supported Home Assistant version.
+
+**Temporary development exclusions:** HACS validation ignores `brands` and `topics` while branding is pending and repository topics are unset. Remove both exclusions before requesting public catalog inclusion. A successful development check is not equivalent to catalog approval or live runtime validation.
+
 
 Run python -m unittest discover -s tests -v from the repository root. Pure Python tests cover scheduling, occupied slots, rolling overlap, model response validation and inventory ranking. They do not test live API requests or persistence.
 

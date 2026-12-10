@@ -1,0 +1,32 @@
+name: Grocy AI Meal Planner tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Compile integration and tests
+        run: python -m compileall -q custom_components tests
+      - name: Validate JSON manifests
+        run: |
+          python -m json.tool hacs.json > /dev/null
+          python -m json.tool custom_components/grocy_ai_meal_planner/manifest.json > /dev/null
+      - name: Run planner unit tests
+        run: python -m unittest discover -s tests -v
