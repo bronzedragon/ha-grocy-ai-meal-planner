@@ -22,5 +22,5 @@ jobs:
         with:
           category: integration
           comment: "false"
-          # Temporary: remove when brand/icon.png and repository topics exist.
-          ignore: brands topics
+          # Temporary: remove when repository topics are set.
+          ignore: topics

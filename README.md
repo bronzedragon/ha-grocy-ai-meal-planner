@@ -1,6 +1,8 @@
 # Grocy AI Meal Planner
 
-Version 0.1.2 — development preview
+![Grocy AI Meal Planner icon](custom_components/grocy_ai_meal_planner/brand/icon.png)
+
+Version 0.1.3 — development preview
 
 [![HACS / Marketplace validation](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hacs.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hacs.yml) [![Hassfest](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hassfest.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hassfest.yml) [![Planner tests](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/tests.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/tests.yml)
 
@@ -11,6 +13,10 @@ Local AI-powered meal planning for Home Assistant and Grocy. Uses an Ollama-comp
 A rolling 21-day window starts tomorrow by default. An optional manual start date can override this. Monday through Friday: Dinner only. Saturday and Sunday: Breakfast, Lunch and Dinner. Maximum 33 eligible meal slots (11 per week). Existing entries of any type occupy their date and meal section; partially planned weekends receive only missing meals. A fully occupied window results in no_changes, no LLM request and no new review notification.
 
 The example automation runs Sundays at 10:00 AM in the HA local timezone. It does not replace an outstanding proposal. On a normally completed weekly cycle only 11 new slots need filling, plus any gaps.
+
+## Branding
+
+The integration includes its own transparent 256 × 256 and 512 × 512 PNG icons in `custom_components/grocy_ai_meal_planner/brand/`. Home Assistant 2026.3 and newer support local custom integration brand images. This is an independent custom integration; the artwork is not an official Home Assistant or Grocy logo. Icon display in HACS may depend on the installed frontend version.
 
 ## Installation
 
@@ -66,7 +72,7 @@ This is a YAML-configured prototype with persistent HA storage and a state-machi
 
 GitHub Actions run HACS/Marketplace validation, Hassfest, and dependency-free planner tests on pushes, pull requests and manual dispatch. The two integration validators also run nightly. The unit tests run on Python 3.12, 3.13 and 3.14; this matrix does not establish a minimum supported Home Assistant version.
 
-**Temporary development exclusions:** HACS validation ignores `brands` and `topics` while branding is pending and repository topics are unset. Remove both exclusions before requesting public catalog inclusion. A successful development check is not equivalent to catalog approval or live runtime validation.
+**Temporary development exclusion:** HACS validation ignores `topics` while repository topics are unset. Remove this exclusion before requesting public catalog inclusion. The local branding check is enabled. A successful development check is not equivalent to catalog approval or live runtime validation.
 
 
 Run python -m unittest discover -s tests -v from the repository root. Pure Python tests cover scheduling, occupied slots, rolling overlap, model response validation and inventory ranking. They do not test live API requests or persistence.
