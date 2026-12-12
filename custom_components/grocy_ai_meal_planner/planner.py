@@ -8,17 +8,17 @@ WEEKDAY_SECTIONS = ('Dinner',)
 WEEKEND_SECTIONS = ('Breakfast', 'Lunch', 'Dinner')
 
 
-def required_sections(day):
-    return WEEKDAY_SECTIONS if day.weekday() < 5 else WEEKEND_SECTIONS
+def required_sections(day, weekday=WEEKDAY_SECTIONS, weekend=WEEKEND_SECTIONS):
+    return weekday if day.weekday() < 5 else weekend
 
 
-def slots(start, days, section_map, existing):
+def slots(start, days, section_map, existing, weekday=WEEKDAY_SECTIONS, weekend=WEEKEND_SECTIONS):
     """Return only missing eligible (ISO date, section ID) pairs."""
     occupied = {(str(r['day'])[:10], int(r['section_id'])) for r in existing}
     result = []
     for i in range(days):
         day = start + timedelta(days=i)
-        for name in required_sections(day):
+        for name in required_sections(day, weekday, weekend):
             sid = section_map[name]
             if (day.isoformat(), sid) not in occupied:
                 result.append((day.isoformat(), sid))

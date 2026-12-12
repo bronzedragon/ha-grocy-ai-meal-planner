@@ -1,6 +1,6 @@
 generate:
   name: Generate proposal
-  description: Scan the next 21 days and propose missing weekday dinners and weekend breakfasts, lunches and dinners without changing Grocy.
+  description: Scan the configured rolling window and propose missing eligible meal sections without changing Grocy.
   fields:
     start_date:
       name: Start date

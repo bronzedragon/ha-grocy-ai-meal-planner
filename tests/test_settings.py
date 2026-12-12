@@ -1,0 +1,44 @@
+import importlib.util
+from pathlib import Path
+import unittest
+
+spec = importlib.util.spec_from_file_location('settings', Path(__file__).parents[1] / 'custom_components/grocy_ai_meal_planner/settings.py')
+s = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(s)
+
+
+class TestSettings(unittest.TestCase):
+    def setUp(self):
+        self.names = {1: 'Morning', 2: 'Midday', 3: 'Evening'}
+        self.values = {'model': 'local:1', 'breakfast_section': '1', 'lunch_section': '2',
+                       'dinner_section': '3', 'servings': 3, 'planning_days': 21,
+                       'weekday_sections': ['Dinner'], 'weekend_sections': list(s.ROLES)}
+
+    def test_urls(self):
+        self.assertEqual(s.grocy_base('http://grocy/api/'), 'http://grocy/api')
+        self.assertEqual(s.grocy_base('http://grocy'), 'http://grocy/api')
+        self.assertEqual(s.llm_base('http://hailo:8000/api/'), 'http://hailo:8000')
+        for bad in ['file:///tmp/x', 'http://user:pass@host', 'http://host?secret=1']:
+            with self.assertRaises(ValueError):
+                s.clean_url(bad)
+
+    def test_model_discovery(self):
+        self.assertEqual(s.model_names({'models': [{'name': 'b'}, {'model': 'a'}, 'a']}), ['a', 'b'])
+        with self.assertRaises(ValueError):
+            s.model_names({'wrong': []})
+
+    def test_policy(self):
+        result = s.normalize_policy(self.values, self.names, ['local:1'])
+        self.assertEqual(result['section_ids'], {'Breakfast': 1, 'Lunch': 2, 'Dinner': 3})
+        self.assertEqual(result['planning_days'], 21)
+        for changes in [{'dinner_section': '1'}, {'dinner_section': '99'}, {'model': 'unknown'},
+                        {'weekday_sections': [], 'weekend_sections': []}, {'planning_days': 43},
+                        {'recipe_ids_json': '{"Breakfast": [true]}'}]:
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                s.normalize_policy({**self.values, **changes}, self.names, ['local:1'])
+
+    def test_options_override(self):
+        cfg = s.effective_settings({'model': 'local:1', 'servings': 2}, {'servings': 4})
+        self.assertEqual(cfg['model'], 'local:1')
+        self.assertEqual(cfg['servings'], 4)
+        self.assertEqual(cfg['planning_days'], 21)

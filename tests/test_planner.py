@@ -61,6 +61,13 @@ class TestPlanner(unittest.TestCase):
         self.assertIn(('2026-12-12', 3), result)
         self.assertIn(('2026-12-12', 1), result)
 
+    def test_custom_policy(self):
+        sections = {'Breakfast': 9, 'Lunch': 8, 'Dinner': 7}
+        start = date(2026, 12, 14)
+        self.assertEqual(p.slots(start, 7, sections, [], ('Lunch',), ('Dinner',)),
+                         [(f'2026-12-{d}', 8 if d < 19 else 7) for d in range(14, 21)])
+        self.assertEqual(len(p.slots(start, 7, sections, [], (), ('Dinner',))), 2)
+
     def test_parse(self):
         self.assertEqual(p.parse_choices('\x60\x60\x60json\n[1,2]\n\x60\x60\x60',2,{1,2}),[1,2])
         for val in ['[true,2]','[1,3]','[1]','[1,2] text','{"id":1}']:

@@ -1,23 +1,9 @@
+# Optional automations only. Configure the integration through Devices & services.
 # Copy to /config/packages/grocy_ai_meal_planner.yaml if packages are enabled.
-grocy_ai_meal_planner:
-  grocy_url: !secret grocy_api_url
-  grocy_api_key: !secret grocy_api_key
-  llm_url: !secret grocy_ai_llm_url
-  model: qwen2.5:1.5b
-  servings: 3
-  # Optional: restrict each section to actual Grocy recipe IDs.
-  # recipe_ids:
-  #   Breakfast: [1, 2]
-  #   Lunch: [3, 4]
-  #   Dinner: [5, 6, 7]
-  preferences: >-
-    Prefer inexpensive meals, variety, and existing stock. Plan two vegetarian
-    dinners and two easy microwave-friendly options per week if available.
-    Use perishable ingredients early. Avoid unnecessary repeats.
 
 automation:
   - id: grocy_ai_weekly_proposal
-    alias: Grocy AI - Weekly rolling 21-day proposal
+    alias: Grocy AI - Weekly rolling meal proposal
     triggers:
       - trigger: time
         at: '10:00:00'

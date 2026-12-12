@@ -1,0 +1,91 @@
+"""Configuration normalization and planning policy, independent of HA."""
+from urllib.parse import urlsplit
+import json
+
+ROLES = ('Breakfast', 'Lunch', 'Dinner')
+DEFAULTS = {'model': 'qwen2.5:1.5b', 'servings': 3, 'planning_days': 21,
+            'weekday_sections': ['Dinner'], 'weekend_sections': list(ROLES),
+            'preferences': '', 'recipe_ids': {}}
+
+
+def clean_url(value):
+    value = value.strip().rstrip('/')
+    parsed = urlsplit(value)
+    if (parsed.scheme not in ('http', 'https') or not parsed.hostname
+            or parsed.username or parsed.password or parsed.query or parsed.fragment):
+        raise ValueError('Use an HTTP(S) base URL without credentials, query or fragment')
+    return value
+
+
+def grocy_base(value):
+    base = clean_url(value)
+    return base if base.endswith('/api') else base + '/api'
+
+
+def llm_base(value):
+    base = clean_url(value)
+    return base[:-4] if base.endswith('/api') else base
+
+
+def effective_settings(data, options):
+    return {**DEFAULTS, **data, **options}
+
+
+def section_catalog(rows):
+    if not isinstance(rows, list):
+        raise ValueError('Invalid section response')
+    return {int(row['id']): str(row['name']) for row in rows if row.get('name')}
+
+
+def resolve_sections(rows, configured):
+    names = section_catalog(rows)
+    mapping = {role: int(configured[role]) for role in ROLES}
+    if len(set(mapping.values())) != len(ROLES) or not set(mapping.values()) <= names.keys():
+        raise ValueError('Meal sections must be distinct and currently exist')
+    return mapping, names
+
+
+def default_mapping(names):
+    return {role: next((str(i) for i, name in names.items() if name.casefold() == role.casefold()), '')
+            for role in ROLES}
+
+
+def model_names(payload):
+    if not isinstance(payload, dict) or not isinstance(payload.get('models'), list):
+        raise ValueError('Invalid installed-model response')
+    names = set()
+    for model in payload['models']:
+        name = model if isinstance(model, str) else model.get('name') or model.get('model')
+        if isinstance(name, str) and name.strip():
+            names.add(name.strip())
+    return sorted(names)
+
+
+def parse_allowlists(value):
+    raw = json.loads(value or '{}')
+    if not isinstance(raw, dict):
+        raise ValueError('Recipe allowlists must be an object')
+    for role, ids in raw.items():
+        if role not in ROLES or not isinstance(ids, list) or any(type(i) is not int or i <= 0 for i in ids):
+            raise ValueError('Recipe allowlists must map meal roles to positive recipe IDs')
+    return raw
+
+
+def normalize_policy(values, names, models):
+    mapping = {role: int(values[role.lower() + '_section']) for role in ROLES}
+    resolve_sections([{'id': i, 'name': n} for i, n in names.items()], mapping)
+    if values['model'] not in models:
+        raise ValueError('Model is not installed')
+    weekday = values['weekday_sections']
+    weekend = values['weekend_sections']
+    if (not set(weekday) <= set(ROLES) or not set(weekend) <= set(ROLES)
+            or not (weekday or weekend)):
+        raise ValueError('Choose at least one eligible meal')
+    if not 1 <= int(values['servings']) <= 20 or not 1 <= int(values['planning_days']) <= 42:
+        raise ValueError('Invalid servings or planning horizon')
+    return {'model': values['model'], 'section_ids': mapping,
+            'servings': int(values['servings']), 'planning_days': int(values['planning_days']),
+            'weekday_sections': [role for role in ROLES if role in weekday],
+            'weekend_sections': [role for role in ROLES if role in weekend],
+            'preferences': values.get('preferences', ''),
+            'recipe_ids': parse_allowlists(values.get('recipe_ids_json', '{}'))}

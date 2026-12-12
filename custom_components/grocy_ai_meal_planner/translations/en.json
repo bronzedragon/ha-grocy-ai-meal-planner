@@ -1,0 +1,77 @@
+{
+  "title": "Grocy AI Meal Planner",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect Grocy and local AI",
+        "description": "Enter the Grocy API URL/key and your Ollama-compatible server base URL. Setup reads meal sections and installed model names only.",
+        "data": {
+          "grocy_url": "Grocy API URL",
+          "grocy_api_key": "Grocy API key",
+          "llm_url": "Local LLM server URL"
+        }
+      },
+      "policy": {
+        "title": "Meal planning policy",
+        "description": "Map each meal role to a distinct Grocy section. Defaults: 21 days, weekday dinners, weekend breakfast, lunch and dinner. Changes apply to future proposals.",
+        "data": {
+          "model": "Local LLM model",
+          "breakfast_section": "Grocy breakfast section",
+          "lunch_section": "Grocy lunch section",
+          "dinner_section": "Grocy dinner section",
+          "servings": "Household servings",
+          "planning_days": "Planning horizon (days)",
+          "weekday_sections": "Weekday meals",
+          "weekend_sections": "Weekend meals",
+          "preferences": "Household meal preferences",
+          "recipe_ids_json": "Optional recipe ID allowlists (JSON)"
+        }
+      }
+    },
+    "error": {
+      "invalid_url": "Enter a valid HTTP or HTTPS base URL without embedded credentials.",
+      "invalid_auth": "Grocy rejected the API key.",
+      "grocy_connect": "Could not read Grocy meal sections. Check the URL and API access.",
+      "llm_connect": "Could not read installed models from the Ollama-compatible server.",
+      "missing_sections": "Create at least three meal sections in Grocy.",
+      "no_models": "No installed models found. Install a chat model on the local server first.",
+      "invalid_policy": "Select distinct meal sections, a valid model, at least one meal, and valid recipe ID lists."
+    },
+    "abort": {
+      "already_configured": "Only one Grocy AI Meal Planner is supported.",
+      "import_failed": "YAML import failed. Check both endpoints, section names and installed model, then restart."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Meal planning options",
+        "description": "Changes apply to newly generated proposals. Pending proposals keep their original meals and servings. Recipe allowlists are JSON, for example {\"Breakfast\": [1, 2]}.",
+        "data": {
+          "model": "Local LLM model",
+          "breakfast_section": "Grocy breakfast section",
+          "lunch_section": "Grocy lunch section",
+          "dinner_section": "Grocy dinner section",
+          "servings": "Household servings",
+          "planning_days": "Planning horizon (days)",
+          "weekday_sections": "Weekday meals",
+          "weekend_sections": "Weekend meals",
+          "preferences": "Household meal preferences",
+          "recipe_ids_json": "Optional recipe ID allowlists (JSON)"
+        }
+      }
+    },
+    "error": {
+      "invalid_policy": "Select distinct meal sections, a valid model, at least one meal, and valid recipe ID lists."
+    },
+    "abort": {
+      "invalid_url": "Enter a valid HTTP or HTTPS base URL without embedded credentials.",
+      "invalid_auth": "Grocy rejected the API key.",
+      "grocy_connect": "Could not read Grocy meal sections. Check the URL and API access.",
+      "llm_connect": "Could not read installed models from the Ollama-compatible server.",
+      "missing_sections": "Create at least three meal sections in Grocy.",
+      "no_models": "No installed models found. Install a chat model on the local server first.",
+      "invalid_policy": "Select distinct meal sections, a valid model, at least one meal, and valid recipe ID lists."
+    }
+  }
+}

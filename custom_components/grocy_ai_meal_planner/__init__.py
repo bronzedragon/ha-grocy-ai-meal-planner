@@ -1,11 +1,14 @@
-"""Grocy AI Meal Planner prototype, configured in YAML."""
+"""Grocy AI Meal Planner config-entry lifecycle and approval services."""
 import asyncio
 from datetime import date, timedelta
 import json
 import uuid
 import aiohttp
 import voluptuous as vol
+from homeassistant import config_entries
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from .settings import grocy_base, llm_base, effective_settings, resolve_sections
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.exceptions import HomeAssistantError
@@ -14,7 +17,8 @@ from .planner import (PLANNING_DAYS, WEEKEND_SECTIONS, required_sections,
                       slots, parse_choices, recipe_catalog, shortlist)
 
 DOMAIN = 'grocy_ai_meal_planner'
-ENTITY = 'sensor.grocy_ai_meal_plan'
+SIGNAL = DOMAIN + '_updated'
+SERVICES = ('generate', 'approve', 'reject', 'acknowledge_reconciliation')
 CONFIG_SCHEMA = vol.Schema({DOMAIN: vol.Schema({
     vol.Required('grocy_url'): cv.url,
     vol.Required('grocy_api_key'): cv.string,
@@ -26,17 +30,37 @@ CONFIG_SCHEMA = vol.Schema({DOMAIN: vol.Schema({
 })}, extra=vol.ALLOW_EXTRA)
 
 async def async_setup(hass, config):
-    if DOMAIN not in config:
-        return True
-    cfg = config[DOMAIN]
+    if DOMAIN in config and not hass.config_entries.async_entries(DOMAIN):
+        hass.async_create_task(hass.config_entries.flow.async_init(
+            DOMAIN, context={'source': config_entries.SOURCE_IMPORT},
+            data=dict(config[DOMAIN])))
+    return True
+
+
+async def async_setup_entry(hass, entry):
+    """Use one config entry and preserve the original proposal storage key."""
+    if any(e.entry_id != entry.entry_id for e in hass.config_entries.async_entries(DOMAIN)):
+        raise HomeAssistantError('Only one Grocy AI Meal Planner entry is supported.')
+    cfg = effective_settings(entry.data, entry.options)
     session = async_get_clientsession(hass)
     store = Store(hass, 1, DOMAIN)
     state = await store.async_load() or {'status':'idle'}
     lock = asyncio.Lock()
     headers = {'GROCY-API-KEY':cfg['grocy_api_key'], 'Accept':'application/json'}
-    base = cfg['grocy_url'].rstrip('/')
-    if not base.endswith('/api'):
-        base += '/api'
+    base = grocy_base(cfg['grocy_url'])
+    runtime = {'state': state, 'lock': lock, 'active': True}
+    entry.runtime_data = runtime
+
+    def require_active():
+        if not runtime['active']:
+            raise HomeAssistantError('Planner is unloading.')
+
+    # A legacy proposal can be bound only by the original YAML import.
+    if (entry.source == config_entries.SOURCE_IMPORT
+            and state.get('status') in ('pending', 'applying', 'needs_review')
+            and not state.get('source_entry_id')):
+        state['source_entry_id'] = entry.entry_id
+        await store.async_save(state)
 
     async def request(method, url, *, body=None, grocy=False):
         async with session.request(method, url, json=body, headers=headers if grocy else None,
@@ -50,9 +74,8 @@ async def async_setup(hass, config):
         return await request('GET', base+path, grocy=True)
 
     def publish():
-        attributes = {k:v for k,v in state.items() if k != 'status'}
-        attributes.update(friendly_name='Grocy AI Meal Plan', icon='mdi:calendar-check')
-        hass.states.async_set(ENTITY, state['status'], attributes)
+        runtime['state'] = state
+        async_dispatcher_send(hass, SIGNAL)
 
     async def save():
         await store.async_save(state)
@@ -69,6 +92,8 @@ async def async_setup(hass, config):
     async def generate(call):
         nonlocal state
         async with lock:
+            require_active()
+            cfg = effective_settings(entry.data, entry.options)
             if state.get('status') in ('applying','needs_review'):
                 raise HomeAssistantError('Reconcile the interrupted apply first.')
             if state.get('status') == 'pending' and call.data.get('replace_proposal_id') != state.get('proposal_id'):
@@ -80,13 +105,13 @@ async def async_setup(hass, config):
                     raise ValueError('Start date is in the past')
                 sections, existing = await asyncio.gather(
                     get('/objects/meal_plan_sections'), get('/objects/meal_plan'))
-                section_map = {str(s['name']):int(s['id']) for s in sections if s.get('name')}
-                if any(s not in section_map for s in WEEKEND_SECTIONS):
-                    raise ValueError('Required Breakfast, Lunch or Dinner section not found in Grocy')
+                section_map, section_names = resolve_sections(sections, cfg['section_ids'])
                 selected = {section_map[s]:s for s in WEEKEND_SECTIONS}
-                targets = slots(start, PLANNING_DAYS, section_map, existing)
-                expected_count = len(slots(start, PLANNING_DAYS, section_map, []))
-                end = start + timedelta(days=PLANNING_DAYS-1)
+                days = cfg['planning_days']
+                weekday, weekend = cfg['weekday_sections'], cfg['weekend_sections']
+                targets = slots(start, days, section_map, existing, weekday, weekend)
+                expected_count = len(slots(start, days, section_map, [], weekday, weekend))
+                end = start + timedelta(days=days-1)
                 if targets:
                     recipes, positions, stock, products = await asyncio.gather(
                         get('/objects/recipes'), get('/objects/recipes_pos'),
@@ -113,7 +138,7 @@ async def async_setup(hass, config):
                                     'recent_recipe_ids':sorted(recent),'candidates':candidates},ensure_ascii=False))
                         allowed = {r['id'] for r in candidates}
                         for attempt in range(2):
-                            reply = await request('POST',cfg['llm_url'].rstrip('/')+'/api/chat',body={
+                            reply = await request('POST',llm_base(cfg['llm_url'])+'/api/chat',body={
                                 'model':cfg['model'],'stream':False,'messages':[{'role':'user','content':prompt}]})
                             try:
                                 choices = parse_choices(reply['message']['content'],len(chunk),allowed)
@@ -123,14 +148,15 @@ async def async_setup(hass, config):
                                     raise ValueError('Model failed to return a valid list twice') from None
                                 prompt += '\nOutput exactly the requested JSON array, no explanation.'
                         for day,rid in zip(chunk,choices):
-                            entries.append({'day':day,'section_id':sid,'section':name,'recipe_id':rid,
+                            entries.append({'day':day,'section_id':sid,'section':section_names[sid],'role':name,'recipe_id':rid,
                                 'recipe':catalog[rid]['name'],'recipe_servings':cfg['servings'],'type':'recipe'})
                         recent.update(choices)
-                entries.sort(key=lambda r:(r['day'],WEEKEND_SECTIONS.index(r['section'])))
+                entries.sort(key=lambda r:(r['day'],WEEKEND_SECTIONS.index(r['role'])))
             except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, KeyError, TypeError) as e:
                 raise HomeAssistantError(f'Proposal generation failed: {type(e).__name__}. Check endpoints and model output.') from e
             state = {'status':'pending' if entries else 'no_changes','proposal_id':uuid.uuid4().hex,
-                     'start_date':str(start),'end_date':str(end),'planning_days':PLANNING_DAYS,
+                     'start_date':str(start),'end_date':str(end),'planning_days':days, 'source_entry_id':entry.entry_id,
+                     'policy':{'weekday_sections':list(weekday),'weekend_sections':list(weekend)},
                      'eligible_count':expected_count,'occupied_count':expected_count-len(targets),
                      'entries':entries,'count':len(entries),'applied':[], 'created_at':dt_util.now().isoformat()}
             await save()
@@ -144,11 +170,17 @@ async def async_setup(hass, config):
 
     async def approve(call):
         async with lock:
+            require_active()
             require_pending(call)
+            if state.get('source_entry_id') != entry.entry_id:
+                raise HomeAssistantError('Proposal belongs to an unknown or previous configuration. Reject and regenerate.')
             entries = state['entries']
             if any(r['day'] < str(dt_util.now().date()) for r in entries):
                 raise HomeAssistantError('Proposal contains past dates; reject and regenerate.')
-            if any(r['section'] not in required_sections(date.fromisoformat(r['day'])) for r in entries):
+            policy = state.get('policy', {})
+            weekday = policy.get('weekday_sections', ('Dinner',))
+            weekend = policy.get('weekend_sections', WEEKEND_SECTIONS)
+            if any(r.get('role', r['section']) not in required_sections(date.fromisoformat(r['day']), weekday, weekend) for r in entries):
                 raise HomeAssistantError('Proposal violates the current meal schedule; reject and regenerate.')
             existing = await get('/objects/meal_plan')
             recipes = await get('/objects/recipes')
@@ -184,6 +216,7 @@ async def async_setup(hass, config):
 
     async def reject(call):
         async with lock:
+            require_active()
             require_pending(call)
             state['status']='rejected'
             await save()
@@ -191,6 +224,7 @@ async def async_setup(hass, config):
 
     async def acknowledge(call):
         async with lock:
+            require_active()
             if state.get('status') != 'needs_review' or call.data['proposal_id'] != state.get('proposal_id'):
                 raise HomeAssistantError('No matching interrupted apply.')
             state['status']='reconciled'
@@ -201,10 +235,24 @@ async def async_setup(hass, config):
         await save()
     else:
         publish()
+    await hass.config_entries.async_forward_entry_setups(entry, ['sensor'])
     proposal_schema = vol.Schema({vol.Required('proposal_id'):cv.string})
     hass.services.async_register(DOMAIN,'generate',generate,schema=vol.Schema({
         vol.Optional('start_date'):cv.string,vol.Optional('replace_proposal_id'):cv.string,
         vol.Optional('feedback'):cv.string}))
     for name, handler in [('approve',approve),('reject',reject),('acknowledge_reconciliation',acknowledge)]:
         hass.services.async_register(DOMAIN,name,handler,schema=proposal_schema)
+    return True
+
+async def async_unload_entry(hass, entry):
+    """Do not unload during generation or an apply; keep the saved proposal."""
+    runtime = entry.runtime_data
+    if runtime['lock'].locked():
+        return False
+    runtime['active'] = False
+    if not await hass.config_entries.async_unload_platforms(entry, ['sensor']):
+        runtime['active'] = True
+        return False
+    for service in SERVICES:
+        hass.services.async_remove(DOMAIN, service)
     return True
