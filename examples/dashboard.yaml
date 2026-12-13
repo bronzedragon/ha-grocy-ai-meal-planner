@@ -18,8 +18,19 @@ content: >-
 
   {% for r in rows %}
 
-  - **{{ r.day }} — {{ r.section }}:** {{ r.recipe }} ({{ r.recipe_servings }} servings)
+  - **{{ r.day }} — {{ r.section }}:** {{ r.recipe }} ({{ r.recipe_servings }} servings){% if r.inventory is defined %} — {{ r.inventory.status }}{% for item in r.inventory.ingredients if item.shortfall > 0 %}
+    - {{ item.product }}: missing {{ item.shortfall }} (stock unit #{{ item.stock_unit_id }}){% endfor %}{% for warning in r.inventory.warnings %}
+    - {{ warning }}{% endfor %}{% endif %}
 
   {% endfor %}
+
+  {% set summary = state_attr('sensor.grocy_ai_meal_plan','inventory_summary') %}
+
+  {% if summary %}
+  **Projected stock:** {{ summary.covered }} covered, {{ summary.shortfall }} shortfall, {{ summary.unknown }} unknown.
+  {% for warning in summary.warnings %}
+  - {{ warning }}
+  {% endfor %}
+  {% endif %}
 
   Review the recipe quantities in Grocy before approval. Existing meal slots are preserved.

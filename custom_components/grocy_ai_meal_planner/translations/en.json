@@ -46,7 +46,7 @@
     "step": {
       "init": {
         "title": "Meal planning options",
-        "description": "Changes apply to newly generated proposals. Pending proposals keep their original meals and servings. Recipe allowlists are JSON, for example {\"Breakfast\": [1, 2]}.",
+        "description": "Changes apply to newly generated proposals. Pending proposals keep their original meals and servings. Enter recipe allowlists as a JSON object mapping meal roles to lists of recipe IDs.",
         "data": {
           "model": "Local LLM model",
           "breakfast_section": "Grocy breakfast section",
