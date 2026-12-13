@@ -2,7 +2,7 @@
 
 ![Grocy AI Meal Planner icon](custom_components/grocy_ai_meal_planner/brand/icon.png)
 
-Version 0.3.0 — projected inventory preview
+Version 0.3.1 — compact local inference requests
 
 [![HACS / Marketplace validation](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hacs.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hacs.yml) [![Hassfest](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hassfest.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hassfest.yml) [![Planner tests](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/tests.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/tests.yml)
 
@@ -37,6 +37,10 @@ Setup uses read-only Grocy section and Ollama /api/tags discovery; it does not d
 
 Options are read at generation time, without reload. Existing proposals keep their original schedule, servings, section IDs and recipe choices. Approval still checks Grocy for conflicts. The setup endpoints are intentionally fixed for this milestone; changing them requires resolving existing proposals and recreating the config entry. Only one entry is supported.
 
+## Hailo-Ollama inference troubleshooting
+
+Version 0.3.1 bounds selection prompts to 1,400 UTF-8 bytes and eight candidates, removes newline separators and limits preference text sent to the model. This is a conservative byte budget, not a guaranteed token limit. The full preference setting is retained in Home Assistant. LLM HTTP errors now classify known server error messages without exposing raw response bodies or meal prompts. If an error persists, test a short /api/chat request against the same installed model and inspect server logs. The IPv4 workaround remains supported; automatic address-family fallback and reconfiguration are not included in this patch.
+
 ## Inventory review
 
 Each new proposal includes an inventory_summary and per-meal inventory status (covered, shortfall, unknown). Per-product quantities are in the Grocy stock quantity unit and include required, allocated and shortfall amounts. Warnings describe incomplete calculations. Existing saved proposals are unchanged and may lack inventory data. Use the dashboard or sensor attributes to inspect the snapshot before approving.
@@ -63,7 +67,7 @@ The original persistent storage key is retained. Pending proposals from a succes
 
 ## Limitations
 
-Inventory projection accounts for fixed recipe quantities, base servings, direct product-specific or global quantity-unit conversions (including inverses), nested recipe servings, and dated stock lots. All existing scheduled recipe meals from today through the end of the window reserve stock first, even if later than a proposed meal. New meals allocate stock chronologically using earliest eligible best-before dates. No actual stock is consumed. The model selects one meal at a time from up to 16 ranked recipes, so a full default window can take 33 sequential inference calls. Missing/conflicting conversions, variable ingredients, single-unit checks, malformed lots, unknown existing demand and circular recipes are flagged. Transitive conversions, subproduct substitution, minimum stock levels, planned purchases, opened/freezer-specific expiration adjustments, prices, dietary guarantees and exact Grocy fulfillment parity are not implemented. Shortfalls and unknowns remain proposals for manual review, not automatic purchases. Coverage is a snapshot and is not recalculated on approval; the original slot and recipe checks remain. The Grocy object endpoints and nested recipe semantics require live verification against your instance. Avoid editing stock and meal plans during planning/application.
+Inventory projection accounts for fixed recipe quantities, base servings, direct product-specific or global quantity-unit conversions (including inverses), nested recipe servings, and dated stock lots. All existing scheduled recipe meals from today through the end of the window reserve stock first, even if later than a proposed meal. New meals allocate stock chronologically using earliest eligible best-before dates. No actual stock is consumed. The model selects one meal at a time from up to 8 ranked recipes, so a full default window can take 33 sequential inference calls. Missing/conflicting conversions, variable ingredients, single-unit checks, malformed lots, unknown existing demand and circular recipes are flagged. Transitive conversions, subproduct substitution, minimum stock levels, planned purchases, opened/freezer-specific expiration adjustments, prices, dietary guarantees and exact Grocy fulfillment parity are not implemented. Shortfalls and unknowns remain proposals for manual review, not automatic purchases. Coverage is a snapshot and is not recalculated on approval; the original slot and recipe checks remain. The Grocy object endpoints and nested recipe semantics require live verification against your instance. Avoid editing stock and meal plans during planning/application.
 
 This development preview provides a config entry, options flow and registry-backed status sensor with persistent proposal storage. Test against a disposable Grocy instance first. Live Home Assistant, Grocy, Hailo-Ollama and mobile notification behavior have not been verified.
 
