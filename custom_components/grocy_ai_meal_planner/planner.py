@@ -30,7 +30,18 @@ def parse_choices(text, count, allowed):
     match = re.fullmatch(r'\x60\x60\x60(?:json)?\s*(.*?)\s*\x60\x60\x60', text, re.S)
     if match:
         text = match.group(1)
-    choices = json.loads(text)
+    try:
+        choices = json.loads(text)
+    except json.JSONDecodeError:
+        # Some small models echo an integer on a separate line before the array.
+        # Normalize only identical IDs, not arbitrary text or conflicting choices.
+        repeated = re.fullmatch(r'([1-9][0-9]*)[ \t]*\r?\n[ \t]*\[[ \t]*([1-9][0-9]*)[ \t]*\]', text)
+        if count != 1 or not repeated or repeated[1] != repeated[2]:
+            raise
+        choices = [int(repeated[1])]
+    # A single integer is also unambiguous for a single-slot request.
+    if count == 1 and type(choices) is int:
+        choices = [choices]
     if (not isinstance(choices, list) or len(choices) != count or
             any(type(x) is not int or x not in allowed for x in choices)):
         raise ValueError('LLM returned invalid recipe selections')

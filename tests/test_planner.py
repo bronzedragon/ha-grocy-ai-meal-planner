@@ -74,6 +74,22 @@ class TestPlanner(unittest.TestCase):
             with self.assertRaises(ValueError):
                 p.parse_choices(val,2,{1,2})
 
+    def test_single_slot_hailo_echo(self):
+        for value in ['42\n[42]', '42\r\n[42]', '42', '[42]', '42 \n [ 42 ]']:
+            with self.subTest(value=value):
+                self.assertEqual(p.parse_choices(value, 1, {42, 43}), [42])
+
+    def test_single_slot_reject_ambiguous_or_unlisted(self):
+        for value in ['42\n[43]', '99\n[99]', '99', 'true', '42.0',
+                      '"42"', '[true]', '[42,43]', '42\n[42]\n[43]',
+                      'Recipe 42\n[42]', '42\n[42] explanation', '042\n[42]']:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                p.parse_choices(value, 1, {42, 43})
+        with self.assertRaises(ValueError):
+            p.parse_choices('42\n[42]', 2, {42, 43})
+        with self.assertRaises(ValueError):
+            p.parse_choices('42', 2, {42, 43})
+
     def test_catalog(self):
         recipes=[{'id':1,'name':'Soup','type':'normal'},{'id':2,'name':'Internal','type':'mealplan-day'},{'id':3,'name':'Pasta','type':'normal'}]
         pos=[{'recipe_id':1,'product_id':10},{'recipe_id':3,'product_id':11}]

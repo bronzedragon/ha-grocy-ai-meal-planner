@@ -2,7 +2,7 @@
 
 ![Grocy AI Meal Planner icon](custom_components/grocy_ai_meal_planner/brand/icon.png)
 
-Version 0.3.1 — compact local inference requests
+Version 0.3.2 — small-model response compatibility
 
 [![HACS / Marketplace validation](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hacs.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hacs.yml) [![Hassfest](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hassfest.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hassfest.yml) [![Planner tests](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/tests.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/tests.yml)
 
@@ -38,6 +38,9 @@ Setup uses read-only Grocy section and Ollama /api/tags discovery; it does not d
 Options are read at generation time, without reload. Existing proposals keep their original schedule, servings, section IDs and recipe choices. Approval still checks Grocy for conflicts. The setup endpoints are intentionally fixed for this milestone; changing them requires resolving existing proposals and recreating the config entry. Only one entry is supported.
 
 ## Hailo-Ollama inference troubleshooting
+
+Version 0.3.2 accepts a plain integer or an identical integer echoed on its own line before a single-element JSON array (for example, `42` followed by `[42]`) for single-meal selections. All selections must still belong to the exact recipe shortlist sent to the model. Conflicting IDs, arbitrary surrounding text, booleans, extra selections and out-of-list IDs are rejected. Multi-meal parsing remains strict. The observed Qwen2.5-1.5B response is covered by regression tests.
+
 
 Version 0.3.1 bounds selection prompts to 1,400 UTF-8 bytes and eight candidates, removes newline separators and limits preference text sent to the model. This is a conservative byte budget, not a guaranteed token limit. The full preference setting is retained in Home Assistant. LLM HTTP errors now classify known server error messages without exposing raw response bodies or meal prompts. If an error persists, test a short /api/chat request against the same installed model and inspect server logs. The IPv4 workaround remains supported; automatic address-family fallback and reconfiguration are not included in this patch.
 
