@@ -30,3 +30,13 @@ class TestLLM(unittest.TestCase):
     def test_no_candidates(self):
         with self.assertRaises(ValueError):
             m.selection_prompt('Dinner', '2026-12-14', 3, '', set(), [])
+
+
+    def test_response_diagnostic(self):
+        self.assertIn('outside', m.response_diagnostic('999', {42, 43}))
+        self.assertIn('ambiguous', m.response_diagnostic('42\n[43]', {42, 43}))
+        self.assertIn('empty', m.response_diagnostic('  ', {42}))
+        self.assertIn('no string', m.response_diagnostic(None, {42}))
+        self.assertNotIn('private recipe name', m.response_diagnostic('private recipe name', {42}))
+        self.assertNotIn('999' * 50, m.response_diagnostic('999' * 50, {42}))
+        self.assertEqual(m.retry_instruction({43, 42}), ' Choose exactly one of these IDs: 42, 43. Return only that integer.')

@@ -2,7 +2,7 @@
 
 ![Grocy AI Meal Planner icon](custom_components/grocy_ai_meal_planner/brand/icon.png)
 
-Version 0.3.2 — small-model response compatibility
+Version 0.3.3 — generation diagnostics
 
 [![HACS / Marketplace validation](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hacs.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hacs.yml) [![Hassfest](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hassfest.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hassfest.yml) [![Planner tests](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/tests.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/tests.yml)
 
@@ -38,6 +38,9 @@ Setup uses read-only Grocy section and Ollama /api/tags discovery; it does not d
 Options are read at generation time, without reload. Existing proposals keep their original schedule, servings, section IDs and recipe choices. Approval still checks Grocy for conflicts. The setup endpoints are intentionally fixed for this milestone; changing them requires resolving existing proposals and recreating the config entry. Only one entry is supported.
 
 ## Hailo-Ollama inference troubleshooting
+
+Version 0.3.3 identifies the failing generation stage, meal date and role, and inference attempt where applicable. Invalid model selections report the exact permitted ID list and a bounded numeric response when safe; arbitrary model text and API payloads are omitted. The retry explicitly lists valid IDs and requests a single integer. The planner still fails closed if both attempts are invalid; it does not silently substitute an AI choice or write an incomplete proposal. An empty recipe allowlist excludes every recipe for that role; omit the role from the JSON object to allow all eligible normal recipes.
+
 
 Version 0.3.2 accepts a plain integer or an identical integer echoed on its own line before a single-element JSON array (for example, `42` followed by `[42]`) for single-meal selections. All selections must still belong to the exact recipe shortlist sent to the model. Conflicting IDs, arbitrary surrounding text, booleans, extra selections and out-of-list IDs are rejected. Multi-meal parsing remains strict. The observed Qwen2.5-1.5B response is covered by regression tests.
 

@@ -16,7 +16,7 @@ from homeassistant.util import dt as dt_util
 from .planner import (PLANNING_DAYS, WEEKEND_SECTIONS, required_sections,
                       slots, parse_choices)
 from .inventory import Inventory
-from .llm import selection_prompt, safe_error_reason
+from .llm import selection_prompt, safe_error_reason, response_diagnostic, retry_instruction
 
 DOMAIN = 'grocy_ai_meal_planner'
 SIGNAL = DOMAIN + '_updated'
@@ -106,58 +106,84 @@ async def async_setup_entry(hass, entry):
                 raise HomeAssistantError('Reconcile the interrupted apply first.')
             if state.get('status') == 'pending' and call.data.get('replace_proposal_id') != state.get('proposal_id'):
                 raise HomeAssistantError('Existing proposal pending; reject or explicitly revise it.')
+            stage = 'validate planning dates'
             try:
                 today = dt_util.now().date()
                 start = date.fromisoformat(call.data['start_date']) if 'start_date' in call.data else today + timedelta(days=1)
                 if start < today:
                     raise ValueError('Start date is in the past')
+                stage = 'retrieve meal sections and existing meals'
                 sections, existing = await asyncio.gather(
                     get('/objects/meal_plan_sections'), get('/objects/meal_plan'))
+                stage = 'validate configured meal section mapping'
                 section_map, section_names = resolve_sections(sections, cfg['section_ids'])
                 selected = {section_map[s]:s for s in WEEKEND_SECTIONS}
                 days = cfg['planning_days']
                 weekday, weekend = cfg['weekday_sections'], cfg['weekend_sections']
+                stage = 'identify missing meal slots'
                 targets = slots(start, days, section_map, existing, weekday, weekend)
                 expected_count = len(slots(start, days, section_map, [], weekday, weekend))
                 end = start + timedelta(days=days-1)
                 inventory = None
                 entries = []
                 if targets:
+                    stage = 'retrieve recipe and stock data'
                     recipes, positions, stock, products, conversions, nestings = await asyncio.gather(
                         get('/objects/recipes'), get('/objects/recipes_pos'),
                         get('/objects/stock'), get('/objects/products'),
                         get('/objects/quantity_unit_conversions'), get('/objects/recipes_nestings'))
+                    stage = 'build inventory projection'
                     inventory = Inventory(recipes, positions, products, stock, conversions, nestings, today)
+                    stage = 'reserve existing scheduled meals'
                     inventory.reserve_existing(existing, end)
+                    stage = 'read recent recipe IDs'
                     recent = {int(r['recipe_id']) for r in existing if r.get('recipe_id') and
                               str(start-timedelta(days=7)) <= str(r['day'])[:10] <= str(end)}
                     # The stock projection must be updated after each selection.
                     for day, sid in targets:
                         name = selected[sid]
+                        stage = f'rank recipes for {day} {name}'
                         candidates = inventory.candidates(cfg['recipe_ids'].get(name), recent,
                                                           cfg['servings'], date.fromisoformat(day), limit=8)
                         if not candidates:
-                            raise ValueError(f'No candidate recipes for {name}')
+                            raise HomeAssistantError(f'No eligible recipes for {day} {name}. Check normal Grocy recipes and the recipe ID allowlist (an empty list excludes all recipes for that meal).')
+                        stage = f'build selection prompt for {day} {name}'
                         prompt, allowed = selection_prompt(name, day, cfg['servings'],
                             cfg['preferences']+' '+call.data.get('feedback',''), recent, candidates)
                         for attempt in range(2):
+                            stage = f'LLM inference for {day} {name} (attempt {attempt+1}/2)'
                             reply = await request('POST',llm_base(cfg['llm_url'])+'/api/chat',body={
                                 'model':cfg['model'],'stream':False,'messages':[{'role':'user','content':prompt}]})
+                            stage = f'validate LLM selection for {day} {name} (attempt {attempt+1}/2)'
+                            message = reply.get('message') if isinstance(reply, dict) else None
+                            content = message.get('content') if isinstance(message, dict) else None
                             try:
-                                rid = parse_choices(reply['message']['content'],1,allowed)[0]
+                                if not isinstance(content, str):
+                                    raise ValueError('Missing assistant content')
+                                rid = parse_choices(content,1,allowed)[0]
                                 break
                             except (ValueError,TypeError,KeyError):
+                                detail = response_diagnostic(content, allowed)
                                 if attempt:
-                                    raise ValueError('Model failed to return a valid list twice') from None
-                                prompt += ' Reply with one integer ID in a JSON array only.'
+                                    raise HomeAssistantError(
+                                        f'{stage}: {detail}. Allowed recipe IDs: {sorted(allowed)}. '
+                                        'No meal plan was written.') from None
+                                prompt += retry_instruction(allowed)
+                        stage = f'allocate projected stock for {day} {name}'
                         projection = inventory.evaluate(rid, cfg['servings'], date.fromisoformat(day), allocate=True)
                         entries.append({'day':day,'section_id':sid,'section':section_names[sid],'role':name,
                             'recipe_id':rid,'recipe':str(inventory.recipes[rid]['name'])[:100],
                             'recipe_servings':cfg['servings'],'type':'recipe','inventory':projection})
                         recent.add(rid)
+                stage = 'finalize proposal'
                 entries.sort(key=lambda r:(r['day'],WEEKEND_SECTIONS.index(r['role'])))
-            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, KeyError, TypeError) as e:
-                raise HomeAssistantError(f'Proposal generation failed: {type(e).__name__}. Check endpoints and model output.') from e
+            except HomeAssistantError as e:
+                raise HomeAssistantError(f'Generation failed at {stage}: {e}') from None
+            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, KeyError, TypeError, AttributeError, ArithmeticError) as e:
+                # Do not expose raw API rows, URLs, credentials, or prompts in errors.
+                raise HomeAssistantError(
+                    f'Proposal generation failed at {stage}: {type(e).__name__}. '
+                    'No meal plan was written.') from None
             state = {'status':'pending' if entries else 'no_changes','proposal_id':uuid.uuid4().hex,
                      'start_date':str(start),'end_date':str(end),'planning_days':days, 'source_entry_id':entry.entry_id,
                      'policy':{'weekday_sections':list(weekday),'weekend_sections':list(weekend)},

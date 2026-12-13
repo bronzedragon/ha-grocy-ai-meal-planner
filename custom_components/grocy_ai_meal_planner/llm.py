@@ -49,3 +49,26 @@ def safe_error_reason(body):
         if re.search(pattern, text):
             return label
     return 'server returned an unclassified error'
+
+
+
+def response_diagnostic(content, allowed):
+    """Describe rejected assistant content without returning arbitrary model text."""
+    if not isinstance(content, str):
+        return 'response has no string message.content'
+    text = content.strip()
+    if not text:
+        return 'empty assistant response'
+    # Numeric-only outputs are useful for diagnosing invalid recipe IDs.
+    # Bound their size; never return names, prose, prompts or other arbitrary text.
+    if len(text) <= 100 and re.fullmatch(r'[0-9\s,\[\]\-]+', text):
+        ids = re.findall(r'[0-9]+', text)
+        if ids and any(int(i) not in allowed for i in ids):
+            return 'response contains an ID outside the candidate list: ' + repr(text)
+        return 'ambiguous or malformed numeric response: ' + repr(text)
+    return f'response is not an unambiguous recipe ID ({len(text)} characters; text omitted)'
+
+
+def retry_instruction(allowed):
+    """Use the exact transmitted candidate list, never invent a recipe ID."""
+    return ' Choose exactly one of these IDs: ' + ', '.join(str(i) for i in sorted(allowed)) + '. Return only that integer.'
