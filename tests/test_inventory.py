@@ -69,3 +69,8 @@ class TestInventory(unittest.TestCase):
         self.assertEqual([r['id'] for r in inv.candidates([2],set(),3,date(2026,12,14))], [2])
         self.assertEqual(inv.candidates([],set(),3,date(2026,12,14)), [])
         self.assertEqual(inv.lots[10][0][1], Decimal('0.3'))
+
+    def test_unknown_proposed_demand_affects_later_coverage(self):
+        inv = self.build(conversions=[])
+        inv.evaluate(1, 2, date(2026,12,14), allocate=True)
+        self.assertEqual(inv.evaluate(2, 1, date(2026,12,15))['status'], 'unknown')

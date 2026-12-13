@@ -144,6 +144,8 @@ class Inventory:
         warnings = list(dict.fromkeys(warnings))
         short = sum(d['shortfall'] > 0 for d in details)
         uncertain = bool(warnings or self.reservation_warnings or self.stock_warnings)
+        if allocate and warnings:
+            self.reservation_warnings.extend(f'{day}: {w}' for w in warnings)
         status = 'shortfall' if short else ('unknown' if uncertain or not details else 'covered')
         return {'status': status, 'ingredients': details, 'covered_count': covered,
                 'ingredient_count': len(details), 'shortfall_count': short,
@@ -163,8 +165,7 @@ class Inventory:
                 if kind != 'recipe' or not row.get('recipe_id'):
                     self.reservation_warnings.append(f'{day}: non-recipe meal demand not modeled')
                     continue
-                result = self.evaluate(int(row['recipe_id']), row['recipe_servings'], day, allocate=True)
-                self.reservation_warnings.extend(f'{day}: {w}' for w in result['warnings'])
+                self.evaluate(int(row['recipe_id']), row['recipe_servings'], day, allocate=True)
             except (ValueError, KeyError, TypeError):
                 self.reservation_warnings.append('Existing meal demand could not be calculated')
 
