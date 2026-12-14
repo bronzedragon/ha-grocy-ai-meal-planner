@@ -17,10 +17,11 @@ from .planner import (PLANNING_DAYS, WEEKEND_SECTIONS, required_sections,
                       slots)
 from .inventory import Inventory
 from .llm import selection_prompt, safe_error_reason, resolve_selection
+from .draft import draft_settings, ordered_targets, reusable_entries, progress
 
 DOMAIN = 'grocy_ai_meal_planner'
 SIGNAL = DOMAIN + '_updated'
-SERVICES = ('generate', 'approve', 'reject', 'acknowledge_reconciliation')
+SERVICES = ('generate', 'approve', 'reject', 'acknowledge_reconciliation', 'discard_draft')
 CONFIG_SCHEMA = vol.Schema({DOMAIN: vol.Schema({
     vol.Required('grocy_url'): cv.url,
     vol.Required('grocy_api_key'): cv.string,
@@ -50,7 +51,7 @@ async def async_setup_entry(hass, entry):
     lock = asyncio.Lock()
     headers = {'GROCY-API-KEY':cfg['grocy_api_key'], 'Accept':'application/json'}
     base = grocy_base(cfg['grocy_url'])
-    runtime = {'state': state, 'lock': lock, 'active': True}
+    runtime = {'state': state, 'lock': lock, 'active': True, 'generating': False}
     entry.runtime_data = runtime
 
     def require_active():
@@ -90,6 +91,8 @@ async def async_setup_entry(hass, entry):
         publish()
 
     def require_pending(call):
+        if state.get('draft'):
+            raise HomeAssistantError('Finish or discard the generation draft before reviewing a proposal.')
         if state.get('status') != 'pending' or call.data['proposal_id'] != state.get('proposal_id'):
             raise HomeAssistantError('No matching pending proposal; refresh the review.')
 
@@ -98,34 +101,60 @@ async def async_setup_entry(hass, entry):
             {'title': title, 'message': message, 'notification_id':DOMAIN}, blocking=True)
 
     async def generate(call):
+        """Fill one chronological slot at a time; persist each completed selection."""
         nonlocal state
         async with lock:
             require_active()
             cfg = effective_settings(entry.data, entry.options)
             if state.get('status') in ('applying','needs_review'):
                 raise HomeAssistantError('Reconcile the interrupted apply first.')
-            if state.get('status') == 'pending' and call.data.get('replace_proposal_id') != state.get('proposal_id'):
+            draft = state.get('draft')
+            if draft:
+                if draft['source_entry_id'] != entry.entry_id:
+                    raise HomeAssistantError('Draft belongs to another configuration; discard it first.')
+                if any(k in call.data for k in ('start_date','replace_proposal_id','feedback')):
+                    raise HomeAssistantError('Resume without new date or feedback parameters, or discard the draft first.')
+                if draft_settings(cfg) != draft['settings']:
+                    raise HomeAssistantError('Planning options changed. Restore the original options or discard the draft.')
+            elif state.get('status') == 'pending' and call.data.get('replace_proposal_id') != state.get('proposal_id'):
                 raise HomeAssistantError('Existing proposal pending; reject or explicitly revise it.')
             stage = 'validate planning dates'
+            runtime['generating'] = True
+            publish()
             try:
                 today = dt_util.now().date()
-                start = date.fromisoformat(call.data['start_date']) if 'start_date' in call.data else today + timedelta(days=1)
-                if start < today:
-                    raise ValueError('Start date is in the past')
+                if draft:
+                    start = max(today, date.fromisoformat(draft['start_date']))
+                    end = date.fromisoformat(draft['end_date'])
+                    if start > end:
+                        raise HomeAssistantError('Draft window has expired; discard and generate a new draft.')
+                    if 'allow_ranked_fallback' in call.data:
+                        draft['allow_ranked_fallback'] = call.data['allow_ranked_fallback']
+                else:
+                    start = date.fromisoformat(call.data['start_date']) if 'start_date' in call.data else today + timedelta(days=1)
+                    if start < today:
+                        raise HomeAssistantError('Start date is in the past')
+                    end = start + timedelta(days=cfg['planning_days']-1)
+                    draft = {'draft_id':uuid.uuid4().hex,'source_entry_id':entry.entry_id,
+                             'start_date':str(start),'end_date':str(end),'settings':draft_settings(cfg),
+                             'feedback':call.data.get('feedback',''),
+                             'allow_ranked_fallback':call.data.get('allow_ranked_fallback',True),
+                             'entries':[],'created_at':dt_util.now().isoformat()}
+                days = (end-start).days+1
                 stage = 'retrieve meal sections and existing meals'
                 sections, existing = await asyncio.gather(
                     get('/objects/meal_plan_sections'), get('/objects/meal_plan'))
-                stage = 'validate configured meal section mapping'
                 section_map, section_names = resolve_sections(sections, cfg['section_ids'])
                 selected = {section_map[s]:s for s in WEEKEND_SECTIONS}
-                days = cfg['planning_days']
                 weekday, weekend = cfg['weekday_sections'], cfg['weekend_sections']
-                stage = 'identify missing meal slots'
-                targets = slots(start, days, section_map, existing, weekday, weekend)
+                targets = ordered_targets(slots(start, days, section_map, existing, weekday, weekend), section_map)
                 expected_count = len(slots(start, days, section_map, [], weekday, weekend))
-                end = start + timedelta(days=days-1)
+                state['draft'] = draft
+                draft['progress'] = progress(targets, [], None)
+                await save()
                 inventory = None
                 entries = []
+                new_steps = 0
                 if targets:
                     stage = 'retrieve recipe and stock data'
                     recipes, positions, stock, products, conversions, nestings = await asyncio.gather(
@@ -134,68 +163,91 @@ async def async_setup_entry(hass, entry):
                         get('/objects/quantity_unit_conversions'), get('/objects/recipes_nestings'))
                     stage = 'build inventory projection'
                     inventory = Inventory(recipes, positions, products, stock, conversions, nestings, today)
-                    stage = 'reserve existing scheduled meals'
                     inventory.reserve_existing(existing, end)
-                    stage = 'read recent recipe IDs'
                     recent = {int(r['recipe_id']) for r in existing if r.get('recipe_id') and
                               str(start-timedelta(days=7)) <= str(r['day'])[:10] <= str(end)}
-                    # The stock projection must be updated after each selection.
+                    saved = reusable_entries(draft['entries'], targets, selected, section_names,
+                                             inventory.recipes, cfg['recipe_ids'], cfg['servings'])
+                    # Keep valid checkpoints, including later ones if a new gap appeared.
+                    draft['entries'] = list(saved.values())
+                    draft['progress'] = progress(targets, draft['entries'], None)
+                    await save()
                     for day, sid in targets:
                         name = selected[sid]
-                        stage = f'rank recipes for {day} {name}'
-                        candidates = inventory.candidates(cfg['recipe_ids'].get(name), recent,
-                                                          cfg['servings'], date.fromisoformat(day), limit=8)
-                        if not candidates:
-                            raise HomeAssistantError(f'No eligible recipes for {day} {name}. Check normal Grocy recipes and the recipe ID allowlist (an empty list excludes all recipes for that meal).')
-                        stage = f'build selection prompt for {day} {name}'
-                        selection = None
-                        for attempt in range(2):
-                            prompt, mapping = selection_prompt(name, day, cfg['servings'],
-                                cfg['preferences']+' '+call.data.get('feedback',''), recent,
-                                candidates, retry=bool(attempt))
-                            stage = f'LLM inference for {day} {name} (attempt {attempt+1}/2)'
-                            reply = await request('POST',llm_base(cfg['llm_url'])+'/api/chat',body={
-                                'model':cfg['model'],'stream':False,'messages':[{'role':'user','content':prompt}]})
-                            stage = f'validate LLM selection for {day} {name} (attempt {attempt+1}/2)'
-                            message = reply.get('message') if isinstance(reply, dict) else None
-                            content = message.get('content') if isinstance(message, dict) else None
-                            selection = resolve_selection(content, mapping,
-                                allow_fallback=bool(attempt and call.data['allow_ranked_fallback']))
-                            if selection:
-                                break
-                        if selection is None:
-                            raise HomeAssistantError(
-                                'Model did not return one valid candidate letter after two attempts. '
-                                f'Allowed letters: {", ".join(mapping)}. No meal plan was written.')
-                        rid, selection_source = selection
-                        stage = f'allocate projected stock for {day} {name}'
-                        projection = inventory.evaluate(rid, cfg['servings'], date.fromisoformat(day), allocate=True)
-                        entries.append({'day':day,'section_id':sid,'section':section_names[sid],'role':name,
-                            'recipe_id':rid,'recipe':str(inventory.recipes[rid]['name'])[:100],
-                            'recipe_servings':cfg['servings'],'type':'recipe','inventory':projection,
-                            'selection_source':selection_source,'selection_attempts':attempt+1})
+                        key = (day, sid)
+                        draft['progress'] = progress(targets, draft['entries'], (day, name))
+                        if key in saved:
+                            stage = f'replay saved selection for {day} {name}'
+                            row = dict(saved[key])
+                            rid = row['recipe_id']
+                            row['inventory'] = inventory.evaluate(rid, cfg['servings'],
+                                                                 date.fromisoformat(day), allocate=True)
+                            entries.append(row)
+                        else:
+                            if call.data.get('max_steps') is not None and new_steps >= call.data['max_steps']:
+                                await save()
+                                return
+                            publish()
+                            stage = f'rank recipes for {day} {name}'
+                            candidates = inventory.candidates(cfg['recipe_ids'].get(name), recent,
+                                                              cfg['servings'], date.fromisoformat(day), limit=8)
+                            if not candidates:
+                                raise HomeAssistantError(f'No eligible recipes for {day} {name}. Check normal Grocy recipes and the recipe ID allowlist (an empty list excludes all recipes for that meal).')
+                            stage = f'build selection prompt for {day} {name}'
+                            selection = None
+                            for attempt in range(2):
+                                prompt, mapping = selection_prompt(name, day, cfg['servings'],
+                                    cfg['preferences']+' '+draft['feedback'], recent,
+                                    candidates, retry=bool(attempt))
+                                stage = f'LLM inference for {day} {name} (attempt {attempt+1}/2)'
+                                reply = await request('POST',llm_base(cfg['llm_url'])+'/api/chat',body={
+                                    'model':cfg['model'],'stream':False,'messages':[{'role':'user','content':prompt}]})
+                                stage = f'validate LLM selection for {day} {name} (attempt {attempt+1}/2)'
+                                message = reply.get('message') if isinstance(reply, dict) else None
+                                content = message.get('content') if isinstance(message, dict) else None
+                                selection = resolve_selection(content, mapping,
+                                    allow_fallback=bool(attempt and draft['allow_ranked_fallback']))
+                                if selection:
+                                    break
+                            if selection is None:
+                                raise HomeAssistantError(
+                                    'Model did not return one valid candidate letter after two attempts. '
+                                    f'Allowed letters: {", ".join(mapping)}. Draft saved; no meal plan was written.')
+                            rid, selection_source = selection
+                            stage = f'allocate projected stock for {day} {name}'
+                            projection = inventory.evaluate(rid, cfg['servings'], date.fromisoformat(day), allocate=True)
+                            entries.append({'day':day,'section_id':sid,'section':section_names[sid],'role':name,
+                                'recipe_id':rid,'recipe':str(inventory.recipes[rid]['name'])[:100],
+                                'recipe_servings':cfg['servings'],'type':'recipe','inventory':projection,
+                                'selection_source':selection_source,'selection_attempts':attempt+1})
+                            row = entries[-1]
+                            new_steps += 1
                         recent.add(rid)
+                        saved[key] = row
+                        draft['entries'] = [saved[k] for k in targets if k in saved]
+                        draft['progress'] = progress(targets, draft['entries'], None)
+                        await save()
                 stage = 'finalize proposal'
                 entries.sort(key=lambda r:(r['day'],WEEKEND_SECTIONS.index(r['role'])))
+                state = {'status':'pending' if entries else 'no_changes','proposal_id':draft['draft_id'],
+                         'start_date':str(start),'end_date':str(end),'planning_days':days, 'source_entry_id':entry.entry_id,
+                         'policy':{'weekday_sections':list(weekday),'weekend_sections':list(weekend)},
+                         'eligible_count':expected_count,'occupied_count':expected_count-len(targets),
+                         'selection_summary':{'llm':sum(r['selection_source']=='llm' for r in entries),
+                             'ranked_fallback':sum(r['selection_source']=='ranked_fallback' for r in entries)},
+                         'inventory_summary':{'covered':sum(r['inventory']['status']=='covered' for r in entries),
+                             'shortfall':sum(r['inventory']['status']=='shortfall' for r in entries),
+                             'unknown':sum(r['inventory']['status']=='unknown' for r in entries),
+                             'warnings':list(dict.fromkeys(inventory.stock_warnings + inventory.reservation_warnings)) if inventory else []},
+                         'entries':entries,'count':len(entries),'applied':[], 'created_at':draft['created_at']}
+                await save()
             except HomeAssistantError as e:
                 raise HomeAssistantError(f'Generation failed at {stage}: {e}') from None
             except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, KeyError, TypeError, AttributeError, ArithmeticError) as e:
-                # Do not expose raw API rows, URLs, credentials, or prompts in errors.
-                raise HomeAssistantError(
-                    f'Proposal generation failed at {stage}: {type(e).__name__}. '
-                    'No meal plan was written.') from None
-            state = {'status':'pending' if entries else 'no_changes','proposal_id':uuid.uuid4().hex,
-                     'start_date':str(start),'end_date':str(end),'planning_days':days, 'source_entry_id':entry.entry_id,
-                     'policy':{'weekday_sections':list(weekday),'weekend_sections':list(weekend)},
-                     'eligible_count':expected_count,'occupied_count':expected_count-len(targets),
-                     'selection_summary':{'llm':sum(r['selection_source']=='llm' for r in entries),
-                         'ranked_fallback':sum(r['selection_source']=='ranked_fallback' for r in entries)},
-                     'inventory_summary':{'covered':sum(r['inventory']['status']=='covered' for r in entries),
-                         'shortfall':sum(r['inventory']['status']=='shortfall' for r in entries),
-                         'unknown':sum(r['inventory']['status']=='unknown' for r in entries),
-                         'warnings':list(dict.fromkeys(inventory.stock_warnings + inventory.reservation_warnings)) if inventory else []},
-                     'entries':entries,'count':len(entries),'applied':[], 'created_at':dt_util.now().isoformat()}
-            await save()
+                raise HomeAssistantError(f'Proposal generation failed at {stage}: {type(e).__name__}. No meal plan was written.') from None
+            finally:
+                runtime['generating'] = False
+                publish()
             if not entries:
                 await hass.services.async_call('persistent_notification','dismiss',
                     {'notification_id':DOMAIN}, blocking=True)
@@ -203,6 +255,16 @@ async def async_setup_entry(hass, entry):
             summary = '\n'.join(f"- {r['day']} | {r['section']}: {r['recipe']} ({r['recipe_servings']}) — {r['inventory']['status']}" + (' [ranked fallback; AI selection failed]' if r['selection_source']=='ranked_fallback' else '') for r in entries)
             await notify('Grocy meal plan — review',
                          f"Proposal: {state['proposal_id']}\n\n{summary or 'All selected slots already occupied.'}\n\nStock projection is a snapshot, not a guarantee. Review shortages, unknown quantities and any ranked fallback selections before approval.")
+
+    async def discard_draft(call):
+        """Remove an incomplete draft without changing Grocy or a prior proposal."""
+        async with lock:
+            require_active()
+            draft = state.get('draft')
+            if not draft or draft['draft_id'] != call.data['draft_id']:
+                raise HomeAssistantError('No matching generation draft.')
+            state.pop('draft')
+            await save()
 
     async def approve(call):
         async with lock:
@@ -275,7 +337,10 @@ async def async_setup_entry(hass, entry):
     proposal_schema = vol.Schema({vol.Required('proposal_id'):cv.string})
     hass.services.async_register(DOMAIN,'generate',generate,schema=vol.Schema({
         vol.Optional('start_date'):cv.string,vol.Optional('replace_proposal_id'):cv.string,
-        vol.Optional('feedback'):cv.string, vol.Optional('allow_ranked_fallback', default=True):cv.boolean}))
+        vol.Optional('feedback'):cv.string, vol.Optional('allow_ranked_fallback'):cv.boolean,
+        vol.Optional('max_steps'):vol.All(vol.Coerce(int),vol.Range(min=1,max=126))}))
+    hass.services.async_register(DOMAIN,'discard_draft',discard_draft,
+        schema=vol.Schema({vol.Required('draft_id'):cv.string}))
     for name, handler in [('approve',approve),('reject',reject),('acknowledge_reconciliation',acknowledge)]:
         hass.services.async_register(DOMAIN,name,handler,schema=proposal_schema)
     return True

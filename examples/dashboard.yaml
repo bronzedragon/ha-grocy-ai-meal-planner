@@ -4,6 +4,15 @@ title: Grocy AI Meal Plan
 content: >-
   **Status:** {{ states('sensor.grocy_ai_meal_plan') }}
 
+  {% set p = state_attr('sensor.grocy_ai_meal_plan','generation_progress') %}
+  {% if p %}
+  **Draft progress:** {{ p.completed }} / {{ p.total }} meals; {{ p.remaining }} remaining.
+  **Current:** {{ p.current_date or '—' }} {{ p.current_meal or '' }}
+  {% for r in state_attr('sensor.grocy_ai_meal_plan','draft_entries') or [] %}
+  - {{ r.day }} {{ r.section }}: {{ r.recipe }}
+  {% endfor %}
+  {% endif %}
+
   **Window:** {{ state_attr('sensor.grocy_ai_meal_plan','start_date') or '—' }}
   – {{ state_attr('sensor.grocy_ai_meal_plan','end_date') or '—' }}
 

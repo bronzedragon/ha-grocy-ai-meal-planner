@@ -2,11 +2,17 @@
 
 ![Grocy AI Meal Planner icon](custom_components/grocy_ai_meal_planner/brand/icon.png)
 
-Version 0.3.4 — resilient small-model selection
+Version 0.3.5 — chronological resumable generation
 
 [![HACS / Marketplace validation](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hacs.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hacs.yml) [![Hassfest](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hassfest.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hassfest.yml) [![Planner tests](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/tests.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/tests.yml)
 
 Local AI-powered meal planning for Home Assistant and Grocy. Uses an Ollama-compatible server, including Hailo-Ollama. The LLM selects existing recipe IDs only and receives no Grocy API credentials or write tools. The integration creates approved meal entries without consuming stock, modifying recipes or creating shopping lists.
+
+## Procedural generation
+
+Generate works through missing slots in ascending date order and Breakfast/Lunch/Dinner order within each day. Each LLM call sees only the current slot and its ranked candidates. After each accepted selection, a private Home Assistant draft checkpoint is saved and projected stock is allocated. No Grocy writes occur. The sensor reports `generating` or `generation_paused`, `draft_id`, `generation_progress`, and `draft_entries`. Only a complete proposal becomes `pending` and can be approved. An existing pending proposal is retained internally during a replacement draft and restored if the draft is discarded.
+
+By default Generate completes all missing slots in a single service invocation. Set `max_steps: 1` to select at most one new meal per invocation (or another limit), then invoke Generate again without a new date/feedback. After an error or restart, Generate resumes the original window: it refreshes Grocy data, skips now-occupied/past slots, validates saved recipes and replays their projected inventory allocations in chronological order before selecting new meals. It does not automatically restart after a reboot. Planning settings must match the saved draft; discard it before changing the plan or feedback. Use `discard_draft` with the sensor's `draft_id` to abandon an incomplete run. If the original window has expired, discard and start again. A resumed window may be shorter if dates have passed. Stock reservations remain virtual and are recalculated on resume. The regular weekly automation does not automatically resume a paused draft; manually call Generate.
 
 ## Planning policy
 

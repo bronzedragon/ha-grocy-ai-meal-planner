@@ -21,12 +21,21 @@ class MealPlanSensor(SensorEntity):
 
     @property
     def native_value(self):
+        if self._runtime['generating']:
+            return 'generating'
+        if self._runtime['state'].get('draft'):
+            return 'generation_paused'
         return self._runtime['state']['status']
 
     @property
     def extra_state_attributes(self):
-        return {k: v for k, v in self._runtime['state'].items()
-                if k not in ('status', 'source_entry_id')}
+        state = self._runtime['state']
+        attrs = {k: v for k, v in state.items()
+                 if k not in ('status', 'source_entry_id', 'draft')}
+        if draft := state.get('draft'):
+            attrs.update(draft_id=draft['draft_id'], generation_progress=draft.get('progress', {}),
+                         draft_entries=draft['entries'])
+        return attrs
 
     async def async_added_to_hass(self):
         await super().async_added_to_hass()

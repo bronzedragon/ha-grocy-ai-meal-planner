@@ -16,10 +16,26 @@ generate:
       default: true
       selector:
         boolean:
+    max_steps:
+      name: Maximum new meal selections
+      description: Optional limit for this call. Omit to complete the window. Call Generate again to resume the saved draft.
+      selector:
+        number:
+          min: 1
+          max: 126
+          mode: box
     feedback:
       selector:
         text:
           multiline: true
+discard_draft:
+  name: Discard incomplete draft
+  description: Discard the specified generation draft without modifying Grocy or the previous proposal.
+  fields:
+    draft_id:
+      required: true
+      selector:
+        text:
 approve:
   name: Approve proposal
   description: Apply the exact pending proposal to currently empty Grocy meal slots.
