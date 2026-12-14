@@ -85,3 +85,16 @@ def safe_error_reason(body):
         if re.search(pattern, text):
             return label
     return 'server returned an unclassified error'
+
+
+
+def selection_diagnostic(content):
+    """Report safe output shape without exposing arbitrary generated text."""
+    if not isinstance(content, str):
+        return 'Missing string message.content'
+    text = content.strip()
+    if not text:
+        return 'Empty response'
+    if len(text) <= 100 and re.fullmatch(r'[A-Ha-h0-9\s,\[\]"().:-]+', text):
+        return 'Rejected response: ' + repr(text)
+    return f'Rejected response ({len(text)} characters; text omitted)'

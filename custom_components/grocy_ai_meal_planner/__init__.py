@@ -16,7 +16,8 @@ from homeassistant.util import dt as dt_util
 from .planner import (PLANNING_DAYS, WEEKEND_SECTIONS, required_sections,
                       slots)
 from .inventory import Inventory
-from .llm import selection_prompt, safe_error_reason, resolve_selection
+from .llm import selection_prompt, safe_error_reason, resolve_selection, selection_diagnostic
+from .quality import recent_ids, can_fallback, all_fallback
 from .draft import draft_settings, ordered_targets, reusable_entries, progress
 
 DOMAIN = 'grocy_ai_meal_planner'
@@ -110,6 +111,8 @@ async def async_setup_entry(hass, entry):
                 raise HomeAssistantError('Reconcile the interrupted apply first.')
             draft = state.get('draft')
             if draft:
+                if draft.get('quality_version') != 1:
+                    raise HomeAssistantError('Draft predates the revised selection safeguards. Discard it and generate again.')
                 if draft['source_entry_id'] != entry.entry_id:
                     raise HomeAssistantError('Draft belongs to another configuration; discard it first.')
                 if any(k in call.data for k in ('start_date','replace_proposal_id','feedback')):
@@ -138,7 +141,8 @@ async def async_setup_entry(hass, entry):
                     draft = {'draft_id':uuid.uuid4().hex,'source_entry_id':entry.entry_id,
                              'start_date':str(start),'end_date':str(end),'settings':draft_settings(cfg),
                              'feedback':call.data.get('feedback',''),
-                             'allow_ranked_fallback':call.data.get('allow_ranked_fallback',True),
+                             'allow_ranked_fallback':call.data.get('allow_ranked_fallback',False),
+                             'quality_version':1,
                              'entries':[],'created_at':dt_util.now().isoformat()}
                 days = (end-start).days+1
                 stage = 'retrieve meal sections and existing meals'
@@ -164,8 +168,7 @@ async def async_setup_entry(hass, entry):
                     stage = 'build inventory projection'
                     inventory = Inventory(recipes, positions, products, stock, conversions, nestings, today)
                     inventory.reserve_existing(existing, end)
-                    recent = {int(r['recipe_id']) for r in existing if r.get('recipe_id') and
-                              str(start-timedelta(days=7)) <= str(r['day'])[:10] <= str(end)}
+                    history = [r for r in existing if r.get('recipe_id')]
                     saved = reusable_entries(draft['entries'], targets, selected, section_names,
                                              inventory.recipes, cfg['recipe_ids'], cfg['servings'])
                     # Keep valid checkpoints, including later ones if a new gap appeared.
@@ -175,6 +178,10 @@ async def async_setup_entry(hass, entry):
                     for day, sid in targets:
                         name = selected[sid]
                         key = (day, sid)
+                        recent = recent_ids(history + entries, day)
+                        if key in saved and saved[key]['recipe_id'] in recent:
+                            saved.pop(key)
+                            draft['entries'] = [saved[k] for k in targets if k in saved]
                         draft['progress'] = progress(targets, draft['entries'], (day, name))
                         if key in saved:
                             stage = f'replay saved selection for {day} {name}'
@@ -192,7 +199,7 @@ async def async_setup_entry(hass, entry):
                             candidates = inventory.candidates(cfg['recipe_ids'].get(name), recent,
                                                               cfg['servings'], date.fromisoformat(day), limit=8)
                             if not candidates:
-                                raise HomeAssistantError(f'No eligible recipes for {day} {name}. Check normal Grocy recipes and the recipe ID allowlist (an empty list excludes all recipes for that meal).')
+                                raise HomeAssistantError(f'No eligible non-repeating recipes for {day} {name}. Expand the recipe allowlist or add recipes. A recipe cannot repeat within seven calendar days; draft retained.')
                             stage = f'build selection prompt for {day} {name}'
                             selection = None
                             for attempt in range(2):
@@ -206,13 +213,15 @@ async def async_setup_entry(hass, entry):
                                 message = reply.get('message') if isinstance(reply, dict) else None
                                 content = message.get('content') if isinstance(message, dict) else None
                                 selection = resolve_selection(content, mapping,
-                                    allow_fallback=bool(attempt and draft['allow_ranked_fallback']))
+                                    allow_fallback=bool(attempt and can_fallback(draft['allow_ranked_fallback'], cfg['recipe_ids'], name)))
                                 if selection:
                                     break
                             if selection is None:
                                 raise HomeAssistantError(
                                     'Model did not return one valid candidate letter after two attempts. '
-                                    f'Allowed letters: {", ".join(mapping)}. Draft saved; no meal plan was written.')
+                                    f'{selection_diagnostic(content)}. Allowed letters: {", ".join(mapping)}. '
+                                    'Ranked fallback requires explicit opt-in and a nonempty recipe allowlist for this meal. '
+                                    'Draft saved; no meal plan was written.')
                             rid, selection_source = selection
                             stage = f'allocate projected stock for {day} {name}'
                             projection = inventory.evaluate(rid, cfg['servings'], date.fromisoformat(day), allocate=True)
@@ -222,7 +231,6 @@ async def async_setup_entry(hass, entry):
                                 'selection_source':selection_source,'selection_attempts':attempt+1})
                             row = entries[-1]
                             new_steps += 1
-                        recent.add(rid)
                         saved[key] = row
                         draft['entries'] = [saved[k] for k in targets if k in saved]
                         draft['progress'] = progress(targets, draft['entries'], None)
@@ -273,6 +281,8 @@ async def async_setup_entry(hass, entry):
             if state.get('source_entry_id') != entry.entry_id:
                 raise HomeAssistantError('Proposal belongs to an unknown or previous configuration. Reject and regenerate.')
             entries = state['entries']
+            if all_fallback(entries):
+                raise HomeAssistantError('Every meal is a ranked fallback. Reject this proposal and generate valid AI selections before approval.')
             if any(r['day'] < str(dt_util.now().date()) for r in entries):
                 raise HomeAssistantError('Proposal contains past dates; reject and regenerate.')
             policy = state.get('policy', {})

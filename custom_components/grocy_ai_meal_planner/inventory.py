@@ -172,7 +172,7 @@ class Inventory:
     def candidates(self, allowed, recent, servings, day, limit=16):
         choices = []
         for rid, recipe in self.recipes.items():
-            if recipe.get('type') != 'normal' or (allowed is not None and rid not in allowed):
+            if recipe.get('type') != 'normal' or rid in recent or (allowed is not None and rid not in allowed):
                 continue
             result = self.evaluate(rid, servings, day)
             choices.append({'id': rid, 'name': str(recipe['name'])[:100],

@@ -12,8 +12,8 @@ generate:
         text:
     allow_ranked_fallback:
       name: Allow ranked fallback
-      description: If both model responses are invalid, propose the highest-ranked candidate and explicitly flag it for review. Disable to require valid AI selections for every meal.
-      default: true
+      description: If both model responses are invalid, permit a ranked fallback only when a nonempty recipe ID allowlist is configured for the current meal role. Off by default.
+      default: false
       selector:
         boolean:
     max_steps:

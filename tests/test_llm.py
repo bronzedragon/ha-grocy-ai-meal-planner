@@ -50,3 +50,8 @@ class TestLLM(unittest.TestCase):
         self.assertEqual(m.safe_error_reason('prompt exceeds context length'), 'possible context/token limit')
         self.assertEqual(m.safe_error_reason('failed to load model'), 'possible model loading error')
         self.assertNotIn('secret', m.safe_error_reason('secret private request content'))
+
+    def test_selection_diagnostic(self):
+        self.assertIn("A, B", m.selection_diagnostic("A, B"))
+        self.assertIn("text omitted", m.selection_diagnostic("private recipe name"))
+        self.assertIn("Empty", m.selection_diagnostic(" "))

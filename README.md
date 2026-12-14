@@ -2,11 +2,15 @@
 
 ![Grocy AI Meal Planner icon](custom_components/grocy_ai_meal_planner/brand/icon.png)
 
-Version 0.3.5 — chronological resumable generation
+Version 0.3.6 — recipe diversity and explicit fallback safeguards
 
 [![HACS / Marketplace validation](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hacs.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hacs.yml) [![Hassfest](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hassfest.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hassfest.yml) [![Planner tests](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/tests.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/tests.yml)
 
 Local AI-powered meal planning for Home Assistant and Grocy. Uses an Ollama-compatible server, including Hailo-Ollama. The LLM selects existing recipe IDs only and receives no Grocy API credentials or write tools. The integration creates approved meal entries without consuming stock, modifying recipes or creating shopping lists.
+
+## Selection quality safeguards
+
+Version 0.3.6 excludes a recipe if it was scheduled on the current or preceding six calendar dates (including earlier proposals in the same draft). If no eligible recipe remains, generation pauses rather than repeating it. Ranked fallback is off by default and requires both explicit action opt-in and a nonempty role-specific recipe ID allowlist. All-fallback proposals cannot be approved, including older proposals with selection-source metadata. Model selection still requires a valid single candidate; rejected responses report bounded letter/numeric output or its length only. Older incomplete drafts must be discarded before generating with these safeguards. These constraints do not classify recipes automatically or enforce dietary preferences; use the role allowlists for known suitable recipes. A recipe can be selected again seven days after its previous use.
 
 ## Procedural generation
 
@@ -45,7 +49,7 @@ Options are read at generation time, without reload. Existing proposals keep the
 
 ## Hailo-Ollama inference troubleshooting
 
-Version 0.3.4 uses candidate letters (A–H), mapped internally to Grocy recipe IDs. A second attempt uses a simpler prompt. If both responses are invalid, the planner defaults to the first inventory-ranked candidate and marks the meal as `ranked_fallback`; valid model choices are marked `llm`. The proposal includes `selection_summary`, `selection_source` and `selection_attempts`, and the review notification identifies fallbacks. To require valid AI selections for every slot, set `allow_ranked_fallback: false` in the generate action. No fallback occurs for transport/HTTP failures, invalid inventory data or missing recipes. Ranked fallback does not enforce free-text dietary preferences; review every meal before approval. No Grocy write occurs during generation.
+Version 0.3.4 uses candidate letters (A–H), mapped internally to Grocy recipe IDs. A second attempt uses a simpler prompt. In v0.3.4–0.3.5, if both responses were invalid, the planner defaulted to the first inventory-ranked candidate and marked the meal as `ranked_fallback`; valid model choices are marked `llm`. The proposal includes `selection_summary`, `selection_source` and `selection_attempts`, and the review notification identifies fallbacks. As of v0.3.6, valid AI selection is required by default; see the selection quality safeguards above. No fallback occurs for transport/HTTP failures, invalid inventory data or missing recipes. Ranked fallback does not enforce free-text dietary preferences; review every meal before approval. No Grocy write occurs during generation.
 
 
 Version 0.3.3 identifies the failing generation stage, meal date and role, and inference attempt where applicable. Invalid model selections report the exact permitted ID list and a bounded numeric response when safe; arbitrary model text and API payloads are omitted. In v0.3.3 the retry explicitly listed valid IDs and requested a single integer; v0.3.4 replaces this protocol with letter choices and an explicitly labeled fallback. An empty recipe allowlist excludes every recipe for that role; omit the role from the JSON object to allow all eligible normal recipes.

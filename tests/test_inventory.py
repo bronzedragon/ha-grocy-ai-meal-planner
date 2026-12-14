@@ -74,3 +74,8 @@ class TestInventory(unittest.TestCase):
         inv = self.build(conversions=[])
         inv.evaluate(1, 2, date(2026,12,14), allocate=True)
         self.assertEqual(inv.evaluate(2, 1, date(2026,12,15))['status'], 'unknown')
+
+    def test_recent_recipe_is_excluded_before_ranking(self):
+        inv = self.build()
+        self.assertEqual([r['id'] for r in inv.candidates(None,{1},3,date(2026,12,14))], [2])
+        self.assertEqual(inv.candidates(None,{1,2},3,date(2026,12,14)), [])
