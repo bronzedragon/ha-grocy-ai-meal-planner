@@ -25,7 +25,8 @@ from .draft import draft_settings, ordered_targets, reusable_entries, progress
 from .classification import eligible_ids, catalog
 from .ai_task_provider import (task_payload, validate_task_response,
                                NoSuitableRecipe, candidate_summary)
-from .direct import build_payload as direct_payload, validate_response as validate_direct, DirectAbstention
+from .direct import (build_payload as direct_payload, validate_response as validate_direct,
+                     DirectAbstention, DirectConstraintError)
 
 DOMAIN = 'grocy_ai_meal_planner'
 _LOGGER = logging.getLogger(__name__)
@@ -214,7 +215,8 @@ async def async_setup_entry(hass, entry):
                             raise HomeAssistantError('Selected AI Task entity is unavailable. Draft retained.')
                         try:
                             payload = direct_payload(cfg['ai_task_entity'], targets, selected, eligible,
-                                                     inventory, cfg['servings'], cfg['preferences']+' '+draft['feedback'], history)
+                                                     inventory, cfg['servings'], cfg['preferences']+' '+draft['feedback'], history,
+                                                     previous_violation=draft.get('direct_validation_error'))
                             stage = 'Direct full-window AI Task inference'
                             async with asyncio.timeout(llm_timeout):
                                 reply = await hass.services.async_call('ai_task', 'generate_data', payload,
@@ -227,6 +229,11 @@ async def async_setup_entry(hass, entry):
                             if call.data.get('debug_model_output', False):
                                 _LOGGER.warning('Direct AI Task abstained: %s; rationale: %s', str(err), repr(err.reason))
                             raise HomeAssistantError(f'{err}. Draft retained; no partial batch accepted.') from None
+                        except DirectConstraintError as err:
+                            draft['direct_validation_error'] = str(err)[:500]
+                            await save()
+                            raise HomeAssistantError(f'{err}. Draft retained; no partial batch accepted. '
+                                                     'Explicitly resume to include this violation in the next request.') from None
                         except ValueError as err:
                             raise HomeAssistantError(f'{err}. Draft retained; no partial batch accepted.') from None
                         except HomeAssistantError:
@@ -240,6 +247,7 @@ async def async_setup_entry(hass, entry):
                                 'recipe_servings':cfg['servings'],'type':'recipe','inventory':projection,
                                 'selection_source':'llm','selection_attempts':1,'inference_provider':cfg['provider'],
                                 'planning_strategy':'direct','selection_reason':reason})
+                        draft.pop('direct_validation_error', None)
                         draft['entries'] = entries
                         draft['progress'] = progress(targets, entries, None)
                         await save()

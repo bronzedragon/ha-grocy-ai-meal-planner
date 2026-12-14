@@ -59,3 +59,42 @@ class TestDirect(unittest.TestCase):
         with self.assertRaises(ValueError):
             m.build_payload('ai_task.openai_ai_task', self.targets, self.roles,
                             {**self.eligible,'Dinner':set()},self.inventory,4,'',[])
+
+    def test_slot_specific_history_exclusions_and_pairs(self):
+        history = [{'day':'2026-12-09','recipe_id':5}]
+        payload = m.build_payload('ai_task.openai_ai_task', self.targets, self.roles,
+                                  self.eligible, self.inventory, 4, '', history,
+                                  previous_violation='Recipe ID 5 violates seven-day rule')
+        data = json.loads(payload['instructions'].split('names. ',1)[1])
+        self.assertEqual(data['slots'][0]['allowed_recipe_ids'], [9])
+        self.assertEqual(data['slots'][1]['allowed_recipe_ids'], [5,9])
+        self.assertEqual(data['slots'][0]['must_differ_from'], ['slot_002'])
+        self.assertEqual(data['slots'][1]['must_differ_from'], ['slot_001','slot_003'])
+        self.assertEqual(data['slots'][2]['must_differ_from'], ['slot_002'])
+        self.assertEqual(data['previous_validation_error'], 'Recipe ID 5 violates seven-day rule')
+        self.assertIn('HARD CONSTRAINTS', payload['instructions'])
+        with self.assertRaisesRegex(m.DirectConstraintError, 'Recipe ID 5.*2026-12-15.*2026-12-09'):
+            m.validate_response(self.response,self.targets,self.roles,self.eligible,history)
+
+    def test_upcoming_existing_meal_conflict(self):
+        history = [{'day':'2026-12-23','recipe_id':5}]
+        payload = m.build_payload('ai_task.openai_ai_task', self.targets,self.roles,
+                                  self.eligible,self.inventory,4,'',history)
+        data = json.loads(payload['instructions'].split('names. ',1)[1])
+        self.assertEqual(data['slots'][2]['allowed_recipe_ids'],[9])
+        with self.assertRaisesRegex(m.DirectConstraintError,'2026-12-22.*2026-12-23'):
+            m.validate_response(self.response,self.targets,self.roles,self.eligible,history)
+
+    def test_repeat_across_roles_same_date(self):
+        targets = [('2026-12-15',1),('2026-12-15',3)]
+        roles = {1:'Breakfast',3:'Dinner'}
+        eligible = {**self.eligible,'Breakfast':{5,9}}
+        reply = {'data':{'slot_001':5,'slot_001_reason':'A','slot_002':5,'slot_002_reason':'B'}}
+        with self.assertRaisesRegex(m.DirectConstraintError,'2026-12-15 Dinner'):
+            m.validate_response(reply,targets,roles,eligible,[])
+
+    def test_existing_meals_exhaust_candidates_before_inference(self):
+        with self.assertRaisesRegex(ValueError,'No eligible non-repeating recipes'):
+            m.build_payload('ai_task.openai_ai_task',self.targets,self.roles,self.eligible,
+                            self.inventory,4,'',[{'day':'2026-12-14','recipe_id':5},
+                                                 {'day':'2026-12-14','recipe_id':9}])

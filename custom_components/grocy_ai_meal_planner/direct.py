@@ -18,6 +18,17 @@ class DirectAbstention(ValueError):
         self.reason = reason.strip()[:500]
 
 
+class DirectConstraintError(ValueError):
+    """A deterministic batch violation that can guide an explicit retry."""
+
+
+def conflicts(day, rid, history):
+    current = date.fromisoformat(day)
+    return sorted({r['day'] for r in history
+                   if r['recipe_id'] == rid and
+                   abs((date.fromisoformat(r['day']) - current).days) < 7})
+
+
 def slot_fields(targets, roles):
     if not 1 <= len(targets) <= MAX_SLOTS or len(set(targets)) != len(targets):
         raise ValueError('Invalid Direct planning slot count')
@@ -40,9 +51,16 @@ def relevant_history(history, targets):
     return rows
 
 
-def build_payload(entity, targets, roles, eligible, inventory, servings, preferences, history):
+def build_payload(entity, targets, roles, eligible, inventory, servings, preferences, history, *, previous_violation=None):
     fields = slot_fields(targets, roles)
-    wanted = set().union(*(eligible[role] for _, _, _, role in fields))
+    existing = relevant_history(history, targets)
+    allowed_by_field = {}
+    for field, day, sid, role in fields:
+        allowed = {rid for rid in eligible[role] if not conflicts(day, rid, existing)}
+        if not allowed:
+            raise ValueError(f'No eligible non-repeating recipes for {day} {role} after existing meal exclusions')
+        allowed_by_field[field] = allowed
+    wanted = set().union(*allowed_by_field.values())
     recipes = []
     product_ids = set()
     for rid in sorted(wanted):
@@ -69,26 +87,35 @@ def build_payload(entity, targets, roles, eligible, inventory, servings, prefere
     structure = {}
     slots = []
     for field, day, sid, role in fields:
-        allowed = eligible[role]
-        if not allowed:
-            raise ValueError(f'No eligible recipes for {day} {role}')
-        slots.append({'field': field, 'day': day, 'role': role})
-        structure[field] = {'description': f'Recipe ID for {day} {role}; 0 only if impossible',
+        allowed = allowed_by_field[field]
+        forbidden_equal = [other for other, other_day, _, _ in fields
+                           if other != field and
+                           abs((date.fromisoformat(day) - date.fromisoformat(other_day)).days) < 7]
+        slots.append({'field': field, 'day': day, 'role': role,
+                      'allowed_recipe_ids': sorted(allowed), 'must_differ_from': forbidden_equal})
+        structure[field] = {'description': f'Recipe ID for {day} {role} from this slot allowed_recipe_ids; 0 only if impossible',
                             'required': True, 'selector': {'number': {
                                 'min': 0, 'max': max(allowed), 'step': 1}}}
         structure[field + '_reason'] = {'description': f'Brief suitability and stock rationale for {day} {role}, or reason no meal qualifies',
                                        'required': True, 'selector': {'text': {}}}
     data = {'servings_per_meal': servings, 'preferences': preferences, 'slots': slots,
             'recipes': recipes, 'products': products,
-            'remaining_stock_lots': lots, 'existing_recipe_history': relevant_history(history, targets),
+            'remaining_stock_lots': lots, 'existing_recipe_history': existing,
             'stock_warnings': inventory.stock_warnings,
             'reservation_warnings': inventory.reservation_warnings}
+    if previous_violation:
+        data['previous_validation_error'] = previous_violation[:500]
     instructions = (
         'Create a future draft meal plan for ALL requested slots in one response. '
         'Return exactly the requested structured fields. Use only listed recipe IDs eligible for the slot role. '
         'Choose appropriate standalone meals, not ingredients, sides, desserts or beverages. '
-        'Do not repeat a recipe on the same date or within six preceding calendar dates, including existing scheduled meals. '
-        'Prefer variety across the whole window and consider upcoming existing meals as well. '
+        'HARD CONSTRAINTS: every nonzero ID must be in its own slot allowed_recipe_ids. '
+        'These lists already exclude recipes scheduled in Grocy within six calendar days before or after that slot. '
+        'For every field in must_differ_from, choose a different recipe ID from the current field. '
+        'Seven days apart is allowed; six days or less is not, across all meal roles. '
+        'Before returning, check every slot ID against its list and every must_differ_from pair for equality. '
+        'If previous_validation_error is present, correct that violation while checking the entire new plan. '
+        'Prefer variety across the whole window. '
         'Respect household preferences and restrictions. Prefer verified available stock and use expiring lots before expiry. '
         'Quantities are already scaled to the requested servings in each product stock unit. '
         'Each remaining_stock_lots row is [product_id, best_before_date, available_quantity]. '
@@ -123,10 +150,11 @@ def validate_response(response, targets, roles, eligible, history):
         if rid == 0:
             raise DirectAbstention(f'{day} {role}', reason)
         if rid not in eligible[role]:
-            raise ValueError(f'Recipe is not eligible for {day} {role}')
-        earliest = (date.fromisoformat(day) - timedelta(days=6)).isoformat()
-        if any(r['recipe_id'] == rid and earliest <= r['day'] <= day for r in prior):
-            raise ValueError(f'Recipe repetition violates seven-day rule for {day} {role}')
+            raise DirectConstraintError(f'Recipe ID {rid} is not eligible for {day} {role}')
+        dates = conflicts(day, rid, prior)
+        if dates:
+            raise DirectConstraintError(f'Recipe ID {rid} violates seven-day rule for {day} {role}; '
+                                        f'conflicts with {", ".join(dates)}')
         prior.append({'day': day, 'recipe_id': rid})
         result[(day, sid)] = (rid, reason.strip()[:500])
     return result

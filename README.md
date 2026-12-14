@@ -2,11 +2,15 @@
 
 ![Grocy AI Meal Planner icon](custom_components/grocy_ai_meal_planner/brand/icon.png)
 
-Version 0.4.4 — Direct full-window AI Task planning
+Version 0.4.5 — Direct planning repetition constraints
 
 [![HACS / Marketplace validation](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hacs.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hacs.yml) [![Hassfest](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hassfest.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hassfest.yml) [![Planner tests](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/tests.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/tests.yml)
 
 Local AI-powered meal planning for Home Assistant and Grocy. Uses an Ollama-compatible server, including Hailo-Ollama. The LLM selects existing recipe IDs only and receives no Grocy API credentials or write tools. The integration creates approved meal entries without consuming stock, modifying recipes or creating shopping lists.
+
+## Direct repetition troubleshooting
+
+Each requested slot now includes a deterministic list of allowed recipe IDs excluding existing scheduled meals within six calendar days either side of that slot. Explicit `must_differ_from` fields identify all other slots less than seven days apart, across meal roles. Seven days apart is allowed. The numeric selector is still a range; exact membership and pair constraints are validated in Python. Direct batch errors identify the recipe ID and conflicting dates. On a deterministic constraint failure, the bounded error is saved in the draft and included in the next explicitly initiated Direct request. No extra AI call, fallback, partial acceptance or Grocy write occurs automatically. Resume existing compatible drafts without new date or replacement parameters. Inventory projection refinements are deferred to the next milestone.
 
 ## Planning strategy
 
