@@ -14,9 +14,9 @@ from homeassistant.helpers.storage import Store
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 from .planner import (PLANNING_DAYS, WEEKEND_SECTIONS, required_sections,
-                      slots, parse_choices)
+                      slots)
 from .inventory import Inventory
-from .llm import selection_prompt, safe_error_reason, response_diagnostic, retry_instruction
+from .llm import selection_prompt, safe_error_reason, resolve_selection
 
 DOMAIN = 'grocy_ai_meal_planner'
 SIGNAL = DOMAIN + '_updated'
@@ -148,32 +148,32 @@ async def async_setup_entry(hass, entry):
                         if not candidates:
                             raise HomeAssistantError(f'No eligible recipes for {day} {name}. Check normal Grocy recipes and the recipe ID allowlist (an empty list excludes all recipes for that meal).')
                         stage = f'build selection prompt for {day} {name}'
-                        prompt, allowed = selection_prompt(name, day, cfg['servings'],
-                            cfg['preferences']+' '+call.data.get('feedback',''), recent, candidates)
+                        selection = None
                         for attempt in range(2):
+                            prompt, mapping = selection_prompt(name, day, cfg['servings'],
+                                cfg['preferences']+' '+call.data.get('feedback',''), recent,
+                                candidates, retry=bool(attempt))
                             stage = f'LLM inference for {day} {name} (attempt {attempt+1}/2)'
                             reply = await request('POST',llm_base(cfg['llm_url'])+'/api/chat',body={
                                 'model':cfg['model'],'stream':False,'messages':[{'role':'user','content':prompt}]})
                             stage = f'validate LLM selection for {day} {name} (attempt {attempt+1}/2)'
                             message = reply.get('message') if isinstance(reply, dict) else None
                             content = message.get('content') if isinstance(message, dict) else None
-                            try:
-                                if not isinstance(content, str):
-                                    raise ValueError('Missing assistant content')
-                                rid = parse_choices(content,1,allowed)[0]
+                            selection = resolve_selection(content, mapping,
+                                allow_fallback=bool(attempt and call.data['allow_ranked_fallback']))
+                            if selection:
                                 break
-                            except (ValueError,TypeError,KeyError):
-                                detail = response_diagnostic(content, allowed)
-                                if attempt:
-                                    raise HomeAssistantError(
-                                        f'{stage}: {detail}. Allowed recipe IDs: {sorted(allowed)}. '
-                                        'No meal plan was written.') from None
-                                prompt += retry_instruction(allowed)
+                        if selection is None:
+                            raise HomeAssistantError(
+                                'Model did not return one valid candidate letter after two attempts. '
+                                f'Allowed letters: {", ".join(mapping)}. No meal plan was written.')
+                        rid, selection_source = selection
                         stage = f'allocate projected stock for {day} {name}'
                         projection = inventory.evaluate(rid, cfg['servings'], date.fromisoformat(day), allocate=True)
                         entries.append({'day':day,'section_id':sid,'section':section_names[sid],'role':name,
                             'recipe_id':rid,'recipe':str(inventory.recipes[rid]['name'])[:100],
-                            'recipe_servings':cfg['servings'],'type':'recipe','inventory':projection})
+                            'recipe_servings':cfg['servings'],'type':'recipe','inventory':projection,
+                            'selection_source':selection_source,'selection_attempts':attempt+1})
                         recent.add(rid)
                 stage = 'finalize proposal'
                 entries.sort(key=lambda r:(r['day'],WEEKEND_SECTIONS.index(r['role'])))
@@ -188,6 +188,8 @@ async def async_setup_entry(hass, entry):
                      'start_date':str(start),'end_date':str(end),'planning_days':days, 'source_entry_id':entry.entry_id,
                      'policy':{'weekday_sections':list(weekday),'weekend_sections':list(weekend)},
                      'eligible_count':expected_count,'occupied_count':expected_count-len(targets),
+                     'selection_summary':{'llm':sum(r['selection_source']=='llm' for r in entries),
+                         'ranked_fallback':sum(r['selection_source']=='ranked_fallback' for r in entries)},
                      'inventory_summary':{'covered':sum(r['inventory']['status']=='covered' for r in entries),
                          'shortfall':sum(r['inventory']['status']=='shortfall' for r in entries),
                          'unknown':sum(r['inventory']['status']=='unknown' for r in entries),
@@ -198,9 +200,9 @@ async def async_setup_entry(hass, entry):
                 await hass.services.async_call('persistent_notification','dismiss',
                     {'notification_id':DOMAIN}, blocking=True)
                 return
-            summary = '\n'.join(f"- {r['day']} | {r['section']}: {r['recipe']} ({r['recipe_servings']}) — {r['inventory']['status']}" for r in entries)
+            summary = '\n'.join(f"- {r['day']} | {r['section']}: {r['recipe']} ({r['recipe_servings']}) — {r['inventory']['status']}" + (' [ranked fallback; AI selection failed]' if r['selection_source']=='ranked_fallback' else '') for r in entries)
             await notify('Grocy meal plan — review',
-                         f"Proposal: {state['proposal_id']}\n\n{summary or 'All selected slots already occupied.'}\n\nStock projection is a snapshot, not a guarantee. Review shortages and unknown quantities before approval.")
+                         f"Proposal: {state['proposal_id']}\n\n{summary or 'All selected slots already occupied.'}\n\nStock projection is a snapshot, not a guarantee. Review shortages, unknown quantities and any ranked fallback selections before approval.")
 
     async def approve(call):
         async with lock:
@@ -273,7 +275,7 @@ async def async_setup_entry(hass, entry):
     proposal_schema = vol.Schema({vol.Required('proposal_id'):cv.string})
     hass.services.async_register(DOMAIN,'generate',generate,schema=vol.Schema({
         vol.Optional('start_date'):cv.string,vol.Optional('replace_proposal_id'):cv.string,
-        vol.Optional('feedback'):cv.string}))
+        vol.Optional('feedback'):cv.string, vol.Optional('allow_ranked_fallback', default=True):cv.boolean}))
     for name, handler in [('approve',approve),('reject',reject),('acknowledge_reconciliation',acknowledge)]:
         hass.services.async_register(DOMAIN,name,handler,schema=proposal_schema)
     return True

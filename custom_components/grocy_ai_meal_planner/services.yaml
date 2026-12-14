@@ -10,6 +10,12 @@ generate:
       description: Required to revise an existing pending proposal.
       selector:
         text:
+    allow_ranked_fallback:
+      name: Allow ranked fallback
+      description: If both model responses are invalid, propose the highest-ranked candidate and explicitly flag it for review. Disable to require valid AI selections for every meal.
+      default: true
+      selector:
+        boolean:
     feedback:
       selector:
         text:

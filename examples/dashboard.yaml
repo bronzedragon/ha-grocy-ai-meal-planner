@@ -14,11 +14,16 @@ content: >-
 
   {% set rows = state_attr('sensor.grocy_ai_meal_plan','entries') or [] %}
 
+  {% set selection = state_attr('sensor.grocy_ai_meal_plan','selection_summary') %}
+  {% if selection %}
+  **Selection:** {{ selection.llm }} AI, {{ selection.ranked_fallback }} ranked fallback.
+  {% endif %}
+
   **Proposal:** {{ state_attr('sensor.grocy_ai_meal_plan','proposal_id') or 'None' }}
 
   {% for r in rows %}
 
-  - **{{ r.day }} — {{ r.section }}:** {{ r.recipe }} ({{ r.recipe_servings }} servings){% if r.inventory is defined %} — {{ r.inventory.status }}{% for item in r.inventory.ingredients if item.shortfall > 0 %}
+  - **{{ r.day }} — {{ r.section }}:** {{ r.recipe }} ({{ r.recipe_servings }} servings){% if r.selection_source | default('') == 'ranked_fallback' %} — **ranked fallback; review**{% endif %}{% if r.inventory is defined %} — {{ r.inventory.status }}{% for item in r.inventory.ingredients if item.shortfall > 0 %}
     - {{ item.product }}: missing {{ item.shortfall }} (stock unit #{{ item.stock_unit_id }}){% endfor %}{% for warning in r.inventory.warnings %}
     - {{ warning }}{% endfor %}{% endif %}
 
