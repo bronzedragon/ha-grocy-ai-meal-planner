@@ -61,3 +61,14 @@ class TestSettings(unittest.TestCase):
                 self.assertEqual(s.effective_settings({'llm_timeout': 120}, {'llm_timeout': value})['llm_timeout'], 300)
         self.assertEqual(s.effective_settings({'llm_timeout': 900}, {})['llm_timeout'], 900)
         self.assertEqual(s.effective_settings({'llm_timeout': 1800}, {'llm_timeout': 600})['llm_timeout'], 600)
+
+    def test_provider_selection(self):
+        self.assertEqual(s.effective_settings({}, {})['provider'], 'ollama')
+        current = s.effective_settings({'llm_url': 'http://hailo:8000'}, {})
+        cfg = s.normalize_provider({'provider': 'ha_ai_task', 'ai_task_entity': 'ai_task.openai_ai_task'}, current)
+        self.assertEqual(cfg['llm_url'], 'http://hailo:8000')
+        self.assertEqual(cfg['ai_task_entity'], 'ai_task.openai_ai_task')
+        for value in ('', 'conversation.openai', 'ai_task.foo/bar'):
+            with self.assertRaises(ValueError):
+                s.normalize_provider({'provider':'ha_ai_task', 'ai_task_entity':value}, current)
+        self.assertEqual(s.normalize_provider({'provider':'ollama'}, cfg)['llm_url'], 'http://hailo:8000')

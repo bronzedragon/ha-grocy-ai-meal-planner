@@ -23,6 +23,7 @@ from .llm import selection_prompt, safe_error_reason, resolve_selection, selecti
 from .quality import recent_ids, can_fallback, all_fallback
 from .draft import draft_settings, ordered_targets, reusable_entries, progress
 from .classification import eligible_ids, catalog
+from .ai_task_provider import task_payload, validate_task_response
 
 DOMAIN = 'grocy_ai_meal_planner'
 _LOGGER = logging.getLogger(__name__)
@@ -126,6 +127,11 @@ async def async_setup_entry(hass, entry):
             require_active()
             cfg = effective_settings(entry.data, entry.options)
             llm_timeout = inference_timeout(call.data.get('llm_timeout', cfg['llm_timeout']))
+            cloud = cfg['provider'] == 'ha_ai_task'
+            if cloud and call.data.get('allow_ranked_fallback'):
+                raise HomeAssistantError('Ranked fallback is not supported by AI Task mode.')
+            if cloud and not hass.services.has_service('ai_task', 'generate_data'):
+                raise HomeAssistantError('Home Assistant AI Task generate_data is unavailable.')
             if state.get('status') in ('applying','needs_review'):
                 raise HomeAssistantError('Reconcile the interrupted apply first.')
             draft = state.get('draft')
@@ -185,7 +191,7 @@ async def async_setup_entry(hass, entry):
                         get('/objects/stock'), get('/objects/products'),
                         get('/objects/quantity_unit_conversions'), get('/objects/recipes_nestings'))
                     stage = 'classify recipes by meal role'
-                    eligible = eligible_ids(recipes, cfg['recipe_ids'])
+                    eligible = eligible_ids(recipes, cfg['recipe_ids'], allow_unclassified=cloud)
                     stage = 'build inventory projection'
                     inventory = Inventory(recipes, positions, products, stock, conversions, nestings, today)
                     inventory.reserve_existing(existing, end)
@@ -218,47 +224,71 @@ async def async_setup_entry(hass, entry):
                             publish()
                             stage = f'rank recipes for {day} {name}'
                             candidates = inventory.candidates(eligible[name], recent,
-                                                              cfg['servings'], date.fromisoformat(day), limit=3)
+                                                              cfg['servings'], date.fromisoformat(day),
+                                                              limit=len(inventory.recipes) if cloud else 3)
                             if not candidates:
                                 raise HomeAssistantError(f'No eligible non-repeating recipes for {day} {name}. '
                                     f'{len(eligible[name])} recipes classified for {name}. '
                                     'Set Grocy recipe meal_roles or a role-specific recipe ID allowlist; '
                                     'recipes cannot repeat within seven calendar days. Draft retained.')
-                            stage = f'build selection prompt for {day} {name}'
-                            selection = None
-                            for attempt in range(2):
-                                prompt, mapping, candidate_rows = selection_prompt(name, day, cfg['servings'],
-                                    cfg['preferences']+' '+draft['feedback'], recent,
-                                    candidates, retry=bool(attempt))
-                                stage = f'LLM inference for {day} {name} (attempt {attempt+1}/2)'
-                                reply = await request('POST',llm_base(cfg['llm_url'])+'/api/chat',llm_timeout=llm_timeout,body={
-                                    'model':cfg['model'],'stream':False,'messages':[{'role':'user','content':prompt}]})
-                                stage = f'validate LLM selection for {day} {name} (attempt {attempt+1}/2)'
-                                message = reply.get('message') if isinstance(reply, dict) else None
-                                content = message.get('content') if isinstance(message, dict) else None
-                                selection = resolve_selection(content, mapping,
-                                    allow_fallback=bool(attempt and can_fallback(draft['allow_ranked_fallback'], cfg['recipe_ids'], name)),
-                                    candidate_rows=candidate_rows)
-                                if call.data.get('debug_model_output', False) and (not selection or selection[1] == 'ranked_fallback'):
-                                    _LOGGER.warning('Rejected LLM selection for %s %s (attempt %d): %s; diagnostic: %s; transmitted options: %s',
-                                                    day, name, attempt+1, diagnostic_preview(content),
-                                                    selection_diagnostic(content, candidate_rows),
-                                                    repr(candidate_rows))
-                                if selection:
-                                    break
-                            if selection is None:
-                                raise HomeAssistantError(
-                                    'Model did not return one valid candidate letter or exact option row after two attempts. '
-                                    f'{selection_diagnostic(content, candidate_rows)}. Allowed letters: {", ".join(mapping)}. '
-                                    'Ranked fallback requires explicit opt-in and a nonempty recipe allowlist for this meal. '
-                                    'Draft saved; no meal plan was written.')
-                            rid, selection_source = selection
+                            reason = None
+                            if cloud:
+                                stage = f'AI Task inference for {day} {name}'
+                                entity = hass.states.get(cfg['ai_task_entity'])
+                                if entity is None or entity.state == 'unavailable':
+                                    raise HomeAssistantError('Selected AI Task entity is unavailable. Draft retained.')
+                                try:
+                                    payload = task_payload(cfg['ai_task_entity'], name, day, cfg['servings'],
+                                                           cfg['preferences']+' '+draft['feedback'], candidates)
+                                    async with asyncio.timeout(llm_timeout):
+                                        reply = await hass.services.async_call('ai_task', 'generate_data', payload,
+                                            blocking=True, return_response=True, context=call.context)
+                                    rid, reason = validate_task_response(reply, {r['id'] for r in candidates})
+                                except asyncio.TimeoutError:
+                                    raise HomeAssistantError(f'AI Task exceeded {llm_timeout} seconds. Draft retained; no automatic retry.') from None
+                                except ValueError as err:
+                                    raise HomeAssistantError(f'{err}. Draft retained; no meal plan was written.') from None
+                                except HomeAssistantError:
+                                    raise HomeAssistantError('AI Task request failed. Check the selected provider logs. Draft retained; no automatic retry.') from None
+                                selection_source = 'llm'
+                                attempt = 0
+                            else:
+                                stage = f'build selection prompt for {day} {name}'
+                                selection = None
+                                for attempt in range(2):
+                                    prompt, mapping, candidate_rows = selection_prompt(name, day, cfg['servings'],
+                                        cfg['preferences']+' '+draft['feedback'], recent,
+                                        candidates, retry=bool(attempt))
+                                    stage = f'LLM inference for {day} {name} (attempt {attempt+1}/2)'
+                                    reply = await request('POST',llm_base(cfg['llm_url'])+'/api/chat',llm_timeout=llm_timeout,body={
+                                        'model':cfg['model'],'stream':False,'messages':[{'role':'user','content':prompt}]})
+                                    stage = f'validate LLM selection for {day} {name} (attempt {attempt+1}/2)'
+                                    message = reply.get('message') if isinstance(reply, dict) else None
+                                    content = message.get('content') if isinstance(message, dict) else None
+                                    selection = resolve_selection(content, mapping,
+                                        allow_fallback=bool(attempt and can_fallback(draft['allow_ranked_fallback'], cfg['recipe_ids'], name)),
+                                        candidate_rows=candidate_rows)
+                                    if call.data.get('debug_model_output', False) and (not selection or selection[1] == 'ranked_fallback'):
+                                        _LOGGER.warning('Rejected LLM selection for %s %s (attempt %d): %s; diagnostic: %s; transmitted options: %s',
+                                                        day, name, attempt+1, diagnostic_preview(content),
+                                                        selection_diagnostic(content, candidate_rows),
+                                                        repr(candidate_rows))
+                                    if selection:
+                                        break
+                                if selection is None:
+                                    raise HomeAssistantError(
+                                        'Model did not return one valid candidate letter or exact option row after two attempts. '
+                                        f'{selection_diagnostic(content, candidate_rows)}. Allowed letters: {", ".join(mapping)}. '
+                                        'Ranked fallback requires explicit opt-in and a nonempty recipe allowlist for this meal. '
+                                        'Draft saved; no meal plan was written.')
+                                rid, selection_source = selection
                             stage = f'allocate projected stock for {day} {name}'
                             projection = inventory.evaluate(rid, cfg['servings'], date.fromisoformat(day), allocate=True)
                             entries.append({'day':day,'section_id':sid,'section':section_names[sid],'role':name,
                                 'recipe_id':rid,'recipe':str(inventory.recipes[rid]['name'])[:100],
                                 'recipe_servings':cfg['servings'],'type':'recipe','inventory':projection,
-                                'selection_source':selection_source,'selection_attempts':attempt+1})
+                                'selection_source':selection_source,'selection_attempts':attempt+1,
+                                'inference_provider':cfg['provider'], **({'selection_reason':reason} if reason else {})})
                             row = entries[-1]
                             new_steps += 1
                         saved[key] = row
@@ -270,6 +300,7 @@ async def async_setup_entry(hass, entry):
                 state = {'status':'pending' if entries else 'no_changes','proposal_id':draft['draft_id'],
                          'start_date':str(start),'end_date':str(end),'planning_days':days, 'source_entry_id':entry.entry_id,
                          'policy':{'weekday_sections':list(weekday),'weekend_sections':list(weekend)},
+                         'inference_provider':cfg['provider'],
                          'eligible_count':expected_count,'occupied_count':expected_count-len(targets),
                          'selection_summary':{'llm':sum(r['selection_source']=='llm' for r in entries),
                              'ranked_fallback':sum(r['selection_source']=='ranked_fallback' for r in entries)},
@@ -298,7 +329,8 @@ async def async_setup_entry(hass, entry):
         """Read-only inventory-independent classification report."""
         require_active()
         current = effective_settings(entry.data, entry.options)
-        return catalog(await get('/objects/recipes'), current['recipe_ids'])
+        return catalog(await get('/objects/recipes'), current['recipe_ids'],
+                       allow_unclassified=current['provider'] == 'ha_ai_task')
 
     async def discard_draft(call):
         """Remove an incomplete draft without changing Grocy or a prior proposal."""
@@ -330,7 +362,8 @@ async def async_setup_entry(hass, entry):
             recipes = await get('/objects/recipes')
             valid = {int(r['id']):str(r['name'])[:100] for r in recipes if r.get('type')=='normal'}
             current = effective_settings(entry.data, entry.options)
-            eligible = eligible_ids(recipes, current['recipe_ids'])
+            eligible = eligible_ids(recipes, current['recipe_ids'],
+                                    allow_unclassified=state.get('inference_provider') == 'ha_ai_task')
             if any(r['recipe_id'] not in eligible.get(r.get('role', r['section']), set()) for r in entries):
                 raise HomeAssistantError('A proposed recipe is no longer eligible for its meal role. Reject and regenerate.')
             sections = {int(r['id']):str(r['name']) for r in await get('/objects/meal_plan_sections')}

@@ -8,7 +8,8 @@ MIN_LLM_TIMEOUT = 60
 MAX_LLM_TIMEOUT = 900
 DEFAULTS = {'model': 'qwen2.5:1.5b', 'servings': 3, 'planning_days': 21,
             'weekday_sections': ['Dinner'], 'weekend_sections': list(ROLES),
-            'preferences': '', 'recipe_ids': {}, 'llm_timeout': DEFAULT_LLM_TIMEOUT}
+            'preferences': '', 'recipe_ids': {}, 'llm_timeout': DEFAULT_LLM_TIMEOUT,
+            'provider': 'ollama', 'ai_task_entity': '', 'llm_url': 'http://localhost:11434'}
 
 
 def clean_url(value):
@@ -52,6 +53,22 @@ def inference_timeout(value):
     if (not isinstance(value, str) and timeout != value) or not MIN_LLM_TIMEOUT <= timeout <= MAX_LLM_TIMEOUT:
         raise ValueError('Inference timeout must be between 60 and 900 seconds')
     return timeout
+
+
+def normalize_provider(values, current):
+    """Explicit provider selection; preserve the inactive provider's configuration."""
+    provider = values.get('provider', current.get('provider', 'ollama'))
+    if provider not in ('ollama', 'ha_ai_task'):
+        raise ValueError('Unknown inference provider')
+    entity = values.get('ai_task_entity', current.get('ai_task_entity', '')).strip()
+    url = values.get('llm_url', current.get('llm_url', DEFAULTS['llm_url'])).strip()
+    if provider == 'ha_ai_task':
+        import re
+        if not re.fullmatch(r'ai_task\.[a-z0-9_]+', entity):
+            raise ValueError('Select an AI Task entity')
+    else:
+        url = llm_base(url)
+    return {'provider': provider, 'ai_task_entity': entity, 'llm_url': url}
 
 
 def section_catalog(rows):

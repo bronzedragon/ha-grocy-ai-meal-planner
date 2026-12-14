@@ -6,8 +6,13 @@ ROLES = ('Breakfast', 'Lunch', 'Dinner')
 
 def draft_settings(cfg):
     """Snapshot only planning settings; never persist credentials or endpoints here."""
-    return deepcopy({key: cfg[key] for key in ('model', 'servings', 'planning_days',
+    snapshot = deepcopy({key: cfg[key] for key in ('model', 'servings', 'planning_days',
         'weekday_sections', 'weekend_sections', 'section_ids', 'preferences', 'recipe_ids')})
+    # Preserve compatibility with existing Ollama checkpoints, but bind AI Task drafts
+    # to the selected entity and prevent silently changing inference providers.
+    if cfg.get('provider') == 'ha_ai_task':
+        snapshot.update(provider='ha_ai_task', ai_task_entity=cfg['ai_task_entity'])
+    return snapshot
 
 
 def ordered_targets(targets, section_map):

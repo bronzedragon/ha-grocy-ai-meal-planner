@@ -2,13 +2,19 @@
 
 ![Grocy AI Meal Planner icon](custom_components/grocy_ai_meal_planner/brand/icon.png)
 
-Version 0.4.0 — explicit meal-role classification
+Version 0.4.1 — native Home Assistant AI Task provider
 
 [![HACS / Marketplace validation](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hacs.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hacs.yml) [![Hassfest](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hassfest.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hassfest.yml) [![Planner tests](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/tests.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/tests.yml)
 
 Local AI-powered meal planning for Home Assistant and Grocy. Uses an Ollama-compatible server, including Hailo-Ollama. The LLM selects existing recipe IDs only and receives no Grocy API credentials or write tools. The integration creates approved meal entries without consuming stock, modifying recipes or creating shopping lists.
 
-## Meal-role classification (required for planning)
+## Inference providers
+
+Existing installations retain local Ollama/Hailo-Ollama until explicitly changed. In Settings → Devices & services → Grocy AI Meal Planner → Configure, choose Home Assistant AI Task and select an existing generate-data entity (for example `ai_task.openai_ai_task`), then save planning policy. No OpenAI API key is needed in this integration. Cloud selection explicitly authorizes sending recipe names, projected inventory summaries and household preferences to the selected provider; no Grocy credentials are sent. There is no automatic provider fallback.
+
+AI Task mode uses the native structured `ai_task.generate_data` action, one chronological meal per request, with every eligible non-repeating recipe (no 3-item shortlist), allowing unclassified normal recipes when that role has no explicit allowlist. Explicit tags/exclusions and configured allowlists remain binding. Inventory is projected in Python; the model chooses the recipe and returns a rationale. A zero or invalid ID pauses the draft; no automatic retries or ranked fallback. The five-minute default timeout (1–15 minutes) applies per call. Inputs above 200000 UTF-8 bytes fail explicitly. This is not yet direct full-window planning. Switching provider or AI Task entity requires discarding an incompatible draft. Approval remains mandatory and checks current eligibility. Use `max_steps: 1` to test before generating a full draft.
+
+## Meal-role classification (required for local planning)
 
 Grocy's recipe API returns Userfields alongside recipes. Create a **recipe** Userfield with internal name `meal_roles`, type Text, and enter comma-separated roles such as `Breakfast`, `Lunch, Dinner`, or `Dinner`. Use `Side dish`, `Dessert`, `Snack`, `Ingredient`, `Sub-recipe`, `Beverage`, or `Excluded` for recipes that must not occupy a standalone meal slot. Values are case-insensitive; semicolon-separated and list values are also accepted. Unknown values or a combination of standalone and non-meal tags are excluded. Blank/missing fields are unclassified.
 

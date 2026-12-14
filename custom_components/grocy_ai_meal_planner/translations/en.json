@@ -3,12 +3,14 @@
   "config": {
     "step": {
       "user": {
-        "title": "Connect Grocy and local AI",
-        "description": "Enter the Grocy API URL/key and your Ollama-compatible server base URL. Setup reads meal sections and installed model names only.",
+        "title": "Connect Grocy and select inference provider",
+        "description": "Select local Ollama or an existing Home Assistant AI Task. AI Task may send recipe names, inventory summaries and household preferences to its configured external provider. No Grocy credentials are sent.",
         "data": {
           "grocy_url": "Grocy API URL",
           "grocy_api_key": "Grocy API key",
-          "llm_url": "Local LLM server URL"
+          "llm_url": "Local LLM server URL",
+          "provider": "Inference provider",
+          "ai_task_entity": "AI Task entity"
         }
       },
       "policy": {
@@ -39,7 +41,9 @@
       "llm_connect": "Could not read installed models from the Ollama-compatible server.",
       "missing_sections": "Create at least three meal sections in Grocy.",
       "no_models": "No installed models found. Install a chat model on the local server first.",
-      "invalid_policy": "Select distinct meal sections, a valid model, at least one meal, and valid recipe ID lists."
+      "invalid_policy": "Select distinct meal sections, a valid model, at least one meal, and valid recipe ID lists.",
+      "invalid_provider": "Select a valid provider and its required endpoint or AI Task entity.",
+      "ai_task_unavailable": "Selected AI Task entity or Generate data action is unavailable."
     },
     "abort": {
       "already_configured": "Only one Grocy AI Meal Planner is supported.",
@@ -49,6 +53,15 @@
   "options": {
     "step": {
       "init": {
+        "title": "Inference provider",
+        "description": "Choose a provider explicitly. AI Task may send recipe names, inventory summaries and household preferences to its configured external provider. Switching providers requires discarding an incompatible draft.",
+        "data": {
+          "provider": "Inference provider",
+          "llm_url": "Local LLM server URL",
+          "ai_task_entity": "AI Task entity"
+        }
+      },
+      "policy": {
         "title": "Meal planning options",
         "description": "Changes apply to newly generated proposals. Pending proposals keep their original meals and servings. Enter recipe allowlists as a JSON object mapping meal roles to lists of recipe IDs. Timeout changes also apply when resuming a draft.",
         "data": {
@@ -70,7 +83,9 @@
       }
     },
     "error": {
-      "invalid_policy": "Select distinct meal sections, a valid model, at least one meal, and valid recipe ID lists."
+      "invalid_policy": "Select distinct meal sections, a valid model, at least one meal, and valid recipe ID lists.",
+      "invalid_provider": "Select a valid provider and its required endpoint or AI Task entity.",
+      "ai_task_unavailable": "Selected AI Task entity or Generate data action is unavailable."
     },
     "abort": {
       "invalid_url": "Enter a valid HTTP or HTTPS base URL without embedded credentials.",

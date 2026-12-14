@@ -36,7 +36,7 @@ def classify(recipe):
     return roles, 'classified' if roles else 'unclassified'
 
 
-def eligible_ids(recipes, allowlists):
+def eligible_ids(recipes, allowlists, *, allow_unclassified=False):
     """Metadata takes precedence; a role allowlist can classify untagged recipes.
 
     A configured list additionally restricts its role. Invalid, conflicting,
@@ -50,14 +50,15 @@ def eligible_ids(recipes, allowlists):
             allowed = allowlists.get(role)
             if status == 'classified' and role in roles and (allowed is None or rid in allowed):
                 result[role].add(rid)
-            elif status == 'unclassified' and allowed is not None and rid in allowed:
+            elif status == 'unclassified' and ((allowed is not None and rid in allowed) or
+                                                (allowed is None and allow_unclassified)):
                 result[role].add(rid)
     return result
 
 
-def catalog(recipes, allowlists):
+def catalog(recipes, allowlists, *, allow_unclassified=False):
     """Read-only classification report and the effective role allowlists."""
-    eligible = eligible_ids(recipes, allowlists)
+    eligible = eligible_ids(recipes, allowlists, allow_unclassified=allow_unclassified)
     rows = []
     for recipe in sorted(recipes, key=lambda r: (str(r.get('name', '')).casefold(), int(r['id']))):
         rid = int(recipe['id'])

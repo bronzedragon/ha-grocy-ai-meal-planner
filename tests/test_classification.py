@@ -43,3 +43,9 @@ class TestClassification(unittest.TestCase):
         self.assertEqual(report['counts'], {'Breakfast':1,'Lunch':1,'Dinner':2})
         self.assertEqual(report['unclassified_count'], 1)
         self.assertEqual(next(row for row in report['recipes'] if row['id']==2)['eligible_roles'], [])
+
+    def test_ai_task_can_consider_untagged_but_not_excluded(self):
+        result = m.eligible_ids(self.recipes, {}, allow_unclassified=True)
+        self.assertEqual(result, {'Breakfast': {3,6}, 'Lunch': {4,6}, 'Dinner': {4,5,6}})
+        result = m.eligible_ids(self.recipes, {'Dinner': [5]}, allow_unclassified=True)
+        self.assertEqual(result['Dinner'], {5})
