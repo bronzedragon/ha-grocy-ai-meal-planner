@@ -2,13 +2,15 @@
 import asyncio
 from datetime import date, timedelta
 import json
+import logging
 import uuid
 import aiohttp
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from .settings import grocy_base, llm_base, effective_settings, resolve_sections
+from .settings import (grocy_base, llm_base, effective_settings, resolve_sections,
+                       inference_timeout, DEFAULT_LLM_TIMEOUT)
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.exceptions import HomeAssistantError
@@ -16,11 +18,12 @@ from homeassistant.util import dt as dt_util
 from .planner import (PLANNING_DAYS, WEEKEND_SECTIONS, required_sections,
                       slots)
 from .inventory import Inventory
-from .llm import selection_prompt, safe_error_reason, resolve_selection, selection_diagnostic
+from .llm import selection_prompt, safe_error_reason, resolve_selection, selection_diagnostic, diagnostic_preview
 from .quality import recent_ids, can_fallback, all_fallback
 from .draft import draft_settings, ordered_targets, reusable_entries, progress
 
 DOMAIN = 'grocy_ai_meal_planner'
+_LOGGER = logging.getLogger(__name__)
 SIGNAL = DOMAIN + '_updated'
 SERVICES = ('generate', 'approve', 'reject', 'acknowledge_reconciliation', 'discard_draft')
 CONFIG_SCHEMA = vol.Schema({DOMAIN: vol.Schema({
@@ -28,6 +31,7 @@ CONFIG_SCHEMA = vol.Schema({DOMAIN: vol.Schema({
     vol.Required('grocy_api_key'): cv.string,
     vol.Required('llm_url'): cv.url,
     vol.Optional('model', default='qwen2.5:1.5b'): cv.string,
+    vol.Optional('llm_timeout', default=DEFAULT_LLM_TIMEOUT): inference_timeout,
     vol.Optional('servings', default=3): vol.All(vol.Coerce(int), vol.Range(min=1,max=20)),
     vol.Optional('recipe_ids', default={}): {cv.string: [vol.Coerce(int)]},
     vol.Optional('preferences', default=''): cv.string,
@@ -66,19 +70,31 @@ async def async_setup_entry(hass, entry):
         state['source_entry_id'] = entry.entry_id
         await store.async_save(state)
 
-    async def request(method, url, *, body=None, grocy=False):
-        async with session.request(method, url, json=body, headers=headers if grocy else None,
-                                   timeout=aiohttp.ClientTimeout(total=30 if grocy else 180),
-                                   allow_redirects=False) as response:
-            if not 200 <= response.status < 300:
-                if grocy:
-                    raise HomeAssistantError(f'Grocy HTTP {response.status}')
-                # Do not expose arbitrary response text (it may echo private prompts).
-                raw = await response.content.read(4096)
-                reason = safe_error_reason(raw.decode('utf-8', errors='replace'))
-                raise HomeAssistantError(
-                    f'LLM HTTP {response.status}: {reason}. Check the LLM server logs.')
-            return await response.json(content_type=None) if response.status != 204 else None
+    async def request(method, url, *, body=None, grocy=False, llm_timeout=DEFAULT_LLM_TIMEOUT):
+        # Do not limit socket-read time separately: nonstreaming inference can be queued.
+        # A bounded total deadline includes connection-pool waiting and full response.
+        timeout = (aiohttp.ClientTimeout(total=30) if grocy else
+                   aiohttp.ClientTimeout(total=llm_timeout, sock_connect=60))
+        try:
+            async with session.request(method, url, json=body, headers=headers if grocy else None,
+                                       timeout=timeout, allow_redirects=False) as response:
+                if not 200 <= response.status < 300:
+                    if grocy:
+                        raise HomeAssistantError(f'Grocy HTTP {response.status}')
+                    raw = await response.content.read(4096)
+                    reason = safe_error_reason(raw.decode('utf-8', errors='replace'))
+                    raise HomeAssistantError(
+                        f'LLM HTTP {response.status}: {reason}. Check the LLM server logs.')
+                return await response.json(content_type=None) if response.status != 204 else None
+        except asyncio.TimeoutError:
+            if grocy:
+                raise
+            # Do not automatically repeat a timed-out inference: the server may still
+            # be working on it. The caller can resume the checkpoint later.
+            raise HomeAssistantError(
+                f'LLM request timed out (total limit {llm_timeout} seconds; '
+                'TCP connection limit 60 seconds). Draft retained; '
+                'check the shared server and resume generation.') from None
 
     async def get(path):
         return await request('GET', base+path, grocy=True)
@@ -107,6 +123,7 @@ async def async_setup_entry(hass, entry):
         async with lock:
             require_active()
             cfg = effective_settings(entry.data, entry.options)
+            llm_timeout = inference_timeout(call.data.get('llm_timeout', cfg['llm_timeout']))
             if state.get('status') in ('applying','needs_review'):
                 raise HomeAssistantError('Reconcile the interrupted apply first.')
             draft = state.get('draft')
@@ -207,13 +224,16 @@ async def async_setup_entry(hass, entry):
                                     cfg['preferences']+' '+draft['feedback'], recent,
                                     candidates, retry=bool(attempt))
                                 stage = f'LLM inference for {day} {name} (attempt {attempt+1}/2)'
-                                reply = await request('POST',llm_base(cfg['llm_url'])+'/api/chat',body={
+                                reply = await request('POST',llm_base(cfg['llm_url'])+'/api/chat',llm_timeout=llm_timeout,body={
                                     'model':cfg['model'],'stream':False,'messages':[{'role':'user','content':prompt}]})
                                 stage = f'validate LLM selection for {day} {name} (attempt {attempt+1}/2)'
                                 message = reply.get('message') if isinstance(reply, dict) else None
                                 content = message.get('content') if isinstance(message, dict) else None
                                 selection = resolve_selection(content, mapping,
                                     allow_fallback=bool(attempt and can_fallback(draft['allow_ranked_fallback'], cfg['recipe_ids'], name)))
+                                if call.data.get('debug_model_output', False) and (not selection or selection[1] == 'ranked_fallback'):
+                                    _LOGGER.warning('Rejected LLM selection for %s %s (attempt %d): %s',
+                                                    day, name, attempt+1, diagnostic_preview(content))
                                 if selection:
                                     break
                             if selection is None:
@@ -348,6 +368,8 @@ async def async_setup_entry(hass, entry):
     hass.services.async_register(DOMAIN,'generate',generate,schema=vol.Schema({
         vol.Optional('start_date'):cv.string,vol.Optional('replace_proposal_id'):cv.string,
         vol.Optional('feedback'):cv.string, vol.Optional('allow_ranked_fallback'):cv.boolean,
+        vol.Optional('llm_timeout'):inference_timeout,
+        vol.Optional('debug_model_output', default=False):cv.boolean,
         vol.Optional('max_steps'):vol.All(vol.Coerce(int),vol.Range(min=1,max=126))}))
     hass.services.async_register(DOMAIN,'discard_draft',discard_draft,
         schema=vol.Schema({vol.Required('draft_id'):cv.string}))

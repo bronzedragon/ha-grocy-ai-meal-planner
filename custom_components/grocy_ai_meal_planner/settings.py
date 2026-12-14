@@ -3,9 +3,12 @@ from urllib.parse import urlsplit
 import json
 
 ROLES = ('Breakfast', 'Lunch', 'Dinner')
+DEFAULT_LLM_TIMEOUT = 1800
+MIN_LLM_TIMEOUT = 60
+MAX_LLM_TIMEOUT = 7200
 DEFAULTS = {'model': 'qwen2.5:1.5b', 'servings': 3, 'planning_days': 21,
             'weekday_sections': ['Dinner'], 'weekend_sections': list(ROLES),
-            'preferences': '', 'recipe_ids': {}}
+            'preferences': '', 'recipe_ids': {}, 'llm_timeout': DEFAULT_LLM_TIMEOUT}
 
 
 def clean_url(value):
@@ -29,6 +32,19 @@ def llm_base(value):
 
 def effective_settings(data, options):
     return {**DEFAULTS, **data, **options}
+
+
+def inference_timeout(value):
+    """Validate the total inference deadline in whole seconds."""
+    if isinstance(value, bool):
+        raise ValueError('Invalid inference timeout')
+    try:
+        timeout = int(value)
+    except (TypeError, ValueError, OverflowError) as err:
+        raise ValueError('Invalid inference timeout') from err
+    if (not isinstance(value, str) and timeout != value) or not MIN_LLM_TIMEOUT <= timeout <= MAX_LLM_TIMEOUT:
+        raise ValueError('Inference timeout must be between 60 and 7200 seconds')
+    return timeout
 
 
 def section_catalog(rows):
@@ -85,6 +101,7 @@ def normalize_policy(values, names, models):
         raise ValueError('Invalid servings or planning horizon')
     return {'model': values['model'], 'section_ids': mapping,
             'servings': int(values['servings']), 'planning_days': int(values['planning_days']),
+            'llm_timeout': inference_timeout(values.get('llm_timeout', DEFAULT_LLM_TIMEOUT)),
             'weekday_sections': [role for role in ROLES if role in weekday],
             'weekend_sections': [role for role in ROLES if role in weekend],
             'preferences': values.get('preferences', ''),

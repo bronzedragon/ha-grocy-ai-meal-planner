@@ -24,7 +24,11 @@
           "weekday_sections": "Weekday meals",
           "weekend_sections": "Weekend meals",
           "preferences": "Household meal preferences",
-          "recipe_ids_json": "Optional recipe ID allowlists (JSON)"
+          "recipe_ids_json": "Optional recipe ID allowlists (JSON)",
+          "llm_timeout": "LLM inference timeout (seconds)"
+        },
+        "data_description": {
+          "llm_timeout": "Total time allowed for a single inference request, including time queued on a shared server. Default 1800 seconds; range 60–7200."
         }
       }
     },
@@ -46,7 +50,7 @@
     "step": {
       "init": {
         "title": "Meal planning options",
-        "description": "Changes apply to newly generated proposals. Pending proposals keep their original meals and servings. Enter recipe allowlists as a JSON object mapping meal roles to lists of recipe IDs.",
+        "description": "Changes apply to newly generated proposals. Pending proposals keep their original meals and servings. Enter recipe allowlists as a JSON object mapping meal roles to lists of recipe IDs. Timeout changes also apply when resuming a draft.",
         "data": {
           "model": "Local LLM model",
           "breakfast_section": "Grocy breakfast section",
@@ -57,7 +61,11 @@
           "weekday_sections": "Weekday meals",
           "weekend_sections": "Weekend meals",
           "preferences": "Household meal preferences",
-          "recipe_ids_json": "Optional recipe ID allowlists (JSON)"
+          "recipe_ids_json": "Optional recipe ID allowlists (JSON)",
+          "llm_timeout": "LLM inference timeout (seconds)"
+        },
+        "data_description": {
+          "llm_timeout": "Total time allowed for a single inference request, including time queued on a shared server. Default 1800 seconds; range 60–7200."
         }
       }
     },

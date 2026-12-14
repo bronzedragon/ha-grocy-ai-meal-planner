@@ -10,7 +10,8 @@ from homeassistant.core import callback
 from homeassistant.helpers import config_validation as cv, selector
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from .settings import (ROLES, DEFAULTS, grocy_base, llm_base, effective_settings,
-                       section_catalog, default_mapping, model_names, normalize_policy)
+                       section_catalog, default_mapping, model_names, normalize_policy,
+                       MIN_LLM_TIMEOUT, MAX_LLM_TIMEOUT)
 
 DOMAIN = 'grocy_ai_meal_planner'
 _LOGGER = logging.getLogger(__name__)
@@ -26,7 +27,7 @@ async def discover(hass, data):
     async def get(url, headers=None, grocy=False):
         try:
             async with session.get(url, headers=headers, allow_redirects=False,
-                                   timeout=aiohttp.ClientTimeout(total=20)) as response:
+                                   timeout=aiohttp.ClientTimeout(total=20 if grocy else 60)) as response:
                 if grocy and response.status in (401, 403):
                     raise DiscoveryError('invalid_auth')
                 if response.status != 200:
@@ -83,6 +84,7 @@ def policy_schema(names, models, current):
     schema.update({
         vol.Required('servings', default=current['servings']): vol.All(vol.Coerce(int), vol.Range(min=1, max=20)),
         vol.Required('planning_days', default=current['planning_days']): vol.All(vol.Coerce(int), vol.Range(min=1, max=42)),
+        vol.Required('llm_timeout', default=current['llm_timeout']): vol.All(vol.Coerce(int), vol.Range(min=MIN_LLM_TIMEOUT, max=MAX_LLM_TIMEOUT)),
         vol.Required('weekday_sections', default=current['weekday_sections']): cv.multi_select(dict(zip(ROLES, ROLES))),
         vol.Required('weekend_sections', default=current['weekend_sections']): cv.multi_select(dict(zip(ROLES, ROLES))),
         vol.Optional('preferences', default=current['preferences']): selector.TextSelector(

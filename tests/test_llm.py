@@ -55,3 +55,9 @@ class TestLLM(unittest.TestCase):
         self.assertIn("A, B", m.selection_diagnostic("A, B"))
         self.assertIn("text omitted", m.selection_diagnostic("private recipe name"))
         self.assertIn("Empty", m.selection_diagnostic(" "))
+
+    def test_opt_in_diagnostic_preview(self):
+        self.assertEqual(m.diagnostic_preview('A\nB'), "'A\\nB'")
+        self.assertIn('truncated', m.diagnostic_preview('X'*300))
+        self.assertNotIn('X'*257, m.diagnostic_preview('X'*300))
+        self.assertEqual(m.diagnostic_preview(None), '<missing string message.content>')

@@ -98,3 +98,11 @@ def selection_diagnostic(content):
     if len(text) <= 100 and re.fullmatch(r'[A-Ha-h0-9\s,\[\]"().:-]+', text):
         return 'Rejected response: ' + repr(text)
     return f'Rejected response ({len(text)} characters; text omitted)'
+
+
+
+def diagnostic_preview(content):
+    """Explicit opt-in local log preview; escape controls and bound length."""
+    if not isinstance(content, str):
+        return '<missing string message.content>'
+    return repr(content[:256]) + (' (truncated)' if len(content) > 256 else '')

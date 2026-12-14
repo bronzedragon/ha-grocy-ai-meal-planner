@@ -16,6 +16,20 @@ generate:
       default: false
       selector:
         boolean:
+    llm_timeout:
+      name: LLM inference timeout override (seconds)
+      description: Optional total time per inference request, including queue time. Omit to use the configured timeout.
+      selector:
+        number:
+          min: 60
+          max: 7200
+          mode: box
+    debug_model_output:
+      name: Log rejected model responses
+      description: Diagnostic only. Log a bounded preview of rejected model output locally; it may contain recipe names or preferences. Off by default.
+      default: false
+      selector:
+        boolean:
     max_steps:
       name: Maximum new meal selections
       description: Optional limit for this call. Omit to complete the window. Call Generate again to resume the saved draft.
