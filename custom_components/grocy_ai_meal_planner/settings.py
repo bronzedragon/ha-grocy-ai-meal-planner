@@ -9,7 +9,8 @@ MAX_LLM_TIMEOUT = 900
 DEFAULTS = {'model': 'qwen2.5:1.5b', 'servings': 3, 'planning_days': 21,
             'weekday_sections': ['Dinner'], 'weekend_sections': list(ROLES),
             'preferences': '', 'recipe_ids': {}, 'llm_timeout': DEFAULT_LLM_TIMEOUT,
-            'provider': 'ollama', 'ai_task_entity': '', 'llm_url': 'http://localhost:11434'}
+            'provider': 'ollama', 'ai_task_entity': '', 'llm_url': 'http://localhost:11434',
+            'planning_strategy': 'sequential'}
 
 
 def clean_url(value):
@@ -111,6 +112,12 @@ def parse_allowlists(value):
     return raw
 
 
+def planning_strategy(value, provider):
+    if value not in ('sequential', 'direct') or (value == 'direct' and provider != 'ha_ai_task'):
+        raise ValueError('Direct planning requires Home Assistant AI Task')
+    return value
+
+
 def normalize_policy(values, names, models):
     mapping = {role: int(values[role.lower() + '_section']) for role in ROLES}
     resolve_sections([{'id': i, 'name': n} for i, n in names.items()], mapping)
@@ -124,6 +131,7 @@ def normalize_policy(values, names, models):
     if not 1 <= int(values['servings']) <= 20 or not 1 <= int(values['planning_days']) <= 42:
         raise ValueError('Invalid servings or planning horizon')
     return {'model': values['model'], 'section_ids': mapping,
+            'planning_strategy': planning_strategy(values.get('planning_strategy', 'sequential'), values.get('provider', 'ollama')),
             'servings': int(values['servings']), 'planning_days': int(values['planning_days']),
             'llm_timeout': inference_timeout(values.get('llm_timeout', DEFAULT_LLM_TIMEOUT)),
             'weekday_sections': [role for role in ROLES if role in weekday],

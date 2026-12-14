@@ -27,10 +27,12 @@
           "weekend_sections": "Weekend meals",
           "preferences": "Household meal preferences",
           "recipe_ids_json": "Optional recipe ID allowlists (JSON)",
-          "llm_timeout": "LLM inference timeout (seconds)"
+          "llm_timeout": "LLM inference timeout (seconds)",
+          "planning_strategy": "Planning strategy"
         },
         "data_description": {
-          "llm_timeout": "Total time allowed for a single inference request, including time queued on a shared server. Default 300 seconds; range 60–900."
+          "llm_timeout": "Total time allowed for a single inference request, including time queued on a shared server. Default 300 seconds; range 60–900.",
+          "planning_strategy": "Sequential: one meal per request. Direct: send the full window, recipe requirements and relevant stock lots to the chosen AI Task provider; validate all selections together."
         }
       }
     },
@@ -75,10 +77,12 @@
           "weekend_sections": "Weekend meals",
           "preferences": "Household meal preferences",
           "recipe_ids_json": "Optional recipe ID allowlists (JSON)",
-          "llm_timeout": "LLM inference timeout (seconds)"
+          "llm_timeout": "LLM inference timeout (seconds)",
+          "planning_strategy": "Planning strategy"
         },
         "data_description": {
-          "llm_timeout": "Total time allowed for a single inference request, including time queued on a shared server. Default 300 seconds; range 60–900."
+          "llm_timeout": "Total time allowed for a single inference request, including time queued on a shared server. Default 300 seconds; range 60–900.",
+          "planning_strategy": "Sequential: one meal per request. Direct: send the full window, recipe requirements and relevant stock lots to the chosen AI Task provider; validate all selections together."
         }
       }
     },

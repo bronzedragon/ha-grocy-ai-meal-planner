@@ -32,7 +32,7 @@ generate:
         boolean:
     max_steps:
       name: Maximum new meal selections
-      description: Optional limit for this call. Omit to complete the window. Call Generate again to resume the saved draft.
+      description: Sequential mode only. Optional limit for this call. Omit to complete the window. Call Generate again to resume the saved draft. Direct mode requires omitting this field.
       selector:
         number:
           min: 1

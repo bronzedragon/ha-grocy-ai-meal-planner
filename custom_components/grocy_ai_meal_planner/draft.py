@@ -12,6 +12,8 @@ def draft_settings(cfg):
     # to the selected entity and prevent silently changing inference providers.
     if cfg.get('provider') == 'ha_ai_task':
         snapshot.update(provider='ha_ai_task', ai_task_entity=cfg['ai_task_entity'])
+        if cfg.get('planning_strategy') == 'direct':
+            snapshot['planning_strategy'] = 'direct'
     return snapshot
 
 

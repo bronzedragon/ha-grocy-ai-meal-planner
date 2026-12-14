@@ -72,3 +72,10 @@ class TestSettings(unittest.TestCase):
             with self.assertRaises(ValueError):
                 s.normalize_provider({'provider':'ha_ai_task', 'ai_task_entity':value}, current)
         self.assertEqual(s.normalize_provider({'provider':'ollama'}, cfg)['llm_url'], 'http://hailo:8000')
+
+    def test_planning_strategy(self):
+        self.assertEqual(s.effective_settings({}, {})['planning_strategy'], 'sequential')
+        values = {**self.values, 'planning_strategy':'direct', 'provider':'ha_ai_task'}
+        self.assertEqual(s.normalize_policy(values, self.names, ['local:1'])['planning_strategy'], 'direct')
+        with self.assertRaises(ValueError):
+            s.normalize_policy({**values, 'provider':'ollama'}, self.names, ['local:1'])

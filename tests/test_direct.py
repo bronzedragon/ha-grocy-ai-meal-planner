@@ -1,0 +1,61 @@
+import importlib.util
+from pathlib import Path
+from datetime import date
+from decimal import Decimal
+from types import SimpleNamespace
+import json
+import unittest
+
+spec = importlib.util.spec_from_file_location('direct', Path(__file__).parents[1] / 'custom_components/grocy_ai_meal_planner/direct.py')
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+
+
+class TestDirect(unittest.TestCase):
+    def setUp(self):
+        self.targets = [('2026-12-15', 3), ('2026-12-16', 3), ('2026-12-22', 3)]
+        self.roles = {3:'Dinner'}
+        self.eligible = {'Breakfast': set(), 'Lunch': set(), 'Dinner': {5,9}}
+        self.response = {'data': {'slot_001':5, 'slot_001_reason':'Suitable',
+                                  'slot_002':9, 'slot_002_reason':'Variety',
+                                  'slot_003':5.0, 'slot_003_reason':'Seven days later'}}
+        self.inventory = SimpleNamespace(
+            recipes={5:{'name':'Rice'},9:{'name':'Soup'}},
+            products={1:{'name':'Rice','qu_id_stock':2}},
+            lots={1:[[date(2026,12,30),Decimal('3.5')]]},
+            requirements=lambda rid, servings: ({1:Decimal(servings)},[]),
+            stock_warnings=[], reservation_warnings=[])
+
+    def test_payload(self):
+        payload = m.build_payload('ai_task.openai_ai_task', self.targets, self.roles,
+                                  self.eligible, self.inventory, 4, 'No peanuts', [])
+        self.assertEqual(len(payload['structure']), 6)
+        data = json.loads(payload['instructions'].split('names. ',1)[1])
+        self.assertEqual(len(data['recipes']),2)
+        self.assertEqual(data['recipes'][0]['required_stock_units'], [[1,'4']])
+        self.assertEqual(data['remaining_stock_lots'], [[1,'2026-12-30','3.5']])
+        self.assertEqual(data['preferences'],'No peanuts')
+
+    def test_validate_full_window(self):
+        result = m.validate_response(self.response,self.targets,self.roles,self.eligible,[])
+        self.assertEqual([result[k][0] for k in self.targets],[5,9,5])
+
+    def test_reject_invalid_or_partial_response(self):
+        for bad in (0,True,'5',5.1,99, float('inf'),5):
+            reply = {'data':{**self.response['data'],'slot_002':bad}}
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                m.validate_response(reply,self.targets,self.roles,self.eligible,[])
+        for key in ('slot_001','slot_002_reason'):
+            data = dict(self.response['data'])
+            del data[key]
+            with self.assertRaises(ValueError):
+                m.validate_response({'data':data},self.targets,self.roles,self.eligible,[])
+        with self.assertRaises(ValueError):
+            m.validate_response({'data':{**self.response['data'],'extra':1}},self.targets,self.roles,self.eligible,[])
+        with self.assertRaises(ValueError):
+            m.validate_response(self.response,self.targets,self.roles,self.eligible,[{'day':'2026-12-14','recipe_id':5}])
+
+    def test_no_eligible_role(self):
+        with self.assertRaises(ValueError):
+            m.build_payload('ai_task.openai_ai_task', self.targets, self.roles,
+                            {**self.eligible,'Dinner':set()},self.inventory,4,'',[])

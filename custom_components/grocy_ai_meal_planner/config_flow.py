@@ -94,6 +94,11 @@ def policy_schema(names, models, current):
     schema = {}
     if current['provider'] == 'ollama':
         schema[vol.Required('model', default=current.get('model') if current.get('model') in models else models[0])] = selector.SelectSelector(selector.SelectSelectorConfig(options=models))
+    if current['provider'] == 'ha_ai_task':
+        schema[vol.Required('planning_strategy', default=current.get('planning_strategy', 'sequential'))] = selector.SelectSelector(
+            selector.SelectSelectorConfig(options=[
+                {'value': 'sequential', 'label': 'Sequential — one meal per request'},
+                {'value': 'direct', 'label': 'Direct — complete planning window'}]))
     choices = [{'value': str(i), 'label': name + ' (#' + str(i) + ')'} for i, name in names.items()]
     for role in ROLES:
         preferred = str(existing.get(role, mapped[role]))
@@ -146,7 +151,7 @@ class GrocyAIConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         errors = {}
         if user_input is not None:
             try:
-                policy = normalize_policy({'model': self.models[0], **user_input}, self.names, self.models)
+                policy = normalize_policy({'model': self.models[0], **user_input, 'provider': self.connections['provider']}, self.names, self.models)
             except (ValueError, KeyError, TypeError):
                 errors['base'] = 'invalid_policy'
             else:
@@ -201,7 +206,7 @@ class GrocyAIOptionsFlow(config_entries.OptionsFlow):
         errors = {}
         if user_input is not None:
             try:
-                policy = normalize_policy({'model': self.models[0], **user_input}, self.names, self.models)
+                policy = normalize_policy({'model': self.models[0], **user_input, 'provider': self.current['provider']}, self.names, self.models)
             except (ValueError, TypeError, KeyError):
                 errors['base'] = 'invalid_policy'
             else:

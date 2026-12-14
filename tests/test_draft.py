@@ -36,3 +36,12 @@ class TestDraft(unittest.TestCase):
         self.assertNotIn('llm_url', result)
         cfg['weekday_sections'].append('Lunch')
         self.assertEqual(result['weekday_sections'], ['Dinner'])
+
+    def test_direct_snapshot_incompatible_with_sequential(self):
+        cfg = dict(model='qwen', servings=3, planning_days=21, weekday_sections=['Dinner'],
+                   weekend_sections=['Dinner'], section_ids={'Dinner':1}, preferences='',
+                   recipe_ids={}, provider='ha_ai_task', ai_task_entity='ai_task.openai_ai_task')
+        sequential = m.draft_settings(cfg)
+        self.assertNotIn('planning_strategy', sequential)
+        self.assertNotEqual(m.draft_settings({**cfg, 'planning_strategy':'direct'}), sequential)
+        self.assertEqual(m.draft_settings({**cfg, 'planning_strategy':'sequential'}), sequential)
