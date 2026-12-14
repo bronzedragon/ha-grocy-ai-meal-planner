@@ -214,7 +214,7 @@ async def async_setup_entry(hass, entry):
                             publish()
                             stage = f'rank recipes for {day} {name}'
                             candidates = inventory.candidates(cfg['recipe_ids'].get(name), recent,
-                                                              cfg['servings'], date.fromisoformat(day), limit=8)
+                                                              cfg['servings'], date.fromisoformat(day), limit=3)
                             if not candidates:
                                 raise HomeAssistantError(f'No eligible non-repeating recipes for {day} {name}. Expand the recipe allowlist or add recipes. A recipe cannot repeat within seven calendar days; draft retained.')
                             stage = f'build selection prompt for {day} {name}'
@@ -233,14 +233,16 @@ async def async_setup_entry(hass, entry):
                                     allow_fallback=bool(attempt and can_fallback(draft['allow_ranked_fallback'], cfg['recipe_ids'], name)),
                                     candidate_rows=candidate_rows)
                                 if call.data.get('debug_model_output', False) and (not selection or selection[1] == 'ranked_fallback'):
-                                    _LOGGER.warning('Rejected LLM selection for %s %s (attempt %d): %s',
-                                                    day, name, attempt+1, diagnostic_preview(content))
+                                    _LOGGER.warning('Rejected LLM selection for %s %s (attempt %d): %s; diagnostic: %s; transmitted options: %s',
+                                                    day, name, attempt+1, diagnostic_preview(content),
+                                                    selection_diagnostic(content, candidate_rows),
+                                                    repr(candidate_rows))
                                 if selection:
                                     break
                             if selection is None:
                                 raise HomeAssistantError(
                                     'Model did not return one valid candidate letter or exact option row after two attempts. '
-                                    f'{selection_diagnostic(content)}. Allowed letters: {", ".join(mapping)}. '
+                                    f'{selection_diagnostic(content, candidate_rows)}. Allowed letters: {", ".join(mapping)}. '
                                     'Ranked fallback requires explicit opt-in and a nonempty recipe allowlist for this meal. '
                                     'Draft saved; no meal plan was written.')
                             rid, selection_source = selection

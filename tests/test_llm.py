@@ -21,7 +21,7 @@ class TestLLM(unittest.TestCase):
             self.assertLessEqual(len(prompt.encode('utf-8')), 1400)
             self.assertTrue(mapping)
             self.assertEqual(list(mapping.values()), list(range(1, len(mapping)+1)))
-            self.assertLessEqual(len(mapping), 8)
+            self.assertEqual(len(mapping), 2 if retry else 3)
             self.assertIn('Vegetarian', prompt)
             self.assertEqual(list(rows), list(mapping))
             for row in rows.values():
@@ -101,3 +101,25 @@ class TestLLM(unittest.TestCase):
                 self.assertIsNone(m.resolve_selection(response, mapping, candidate_rows=other))
                 self.assertIsNone(m.resolve_selection(response, mapping))
                 self.assertEqual(m.resolve_selection(response, mapping, True, candidate_rows=rows), (42, 'llm'))
+
+
+    def test_small_shortlist_retry_and_diagnostics(self):
+        candidates = [{'id': i, 'name': name, 'stock_status': 'unknown',
+                       'shortfalls': 0, 'expiring': 0}
+                      for i, name in enumerate(['Soup', 'Cheesecake [Instant Pot]',
+                                                 'Rice', 'Pasta'], 1)]
+        _, first, rows = m.selection_prompt('Dinner', '2026-12-16', 4, '', set(), candidates)
+        _, second, retry_rows = m.selection_prompt('Dinner', '2026-12-16', 4, '', set(), candidates, retry=True)
+        self.assertEqual(list(first), ['A', 'B', 'C'])
+        self.assertEqual(list(second), ['A', 'B'])
+        self.assertIsNone(m.resolve_selection('C', second, candidate_rows=retry_rows))
+        typo = 'B: Cheesake [Instant Pot] (unknown, missing 0, expiring 0, recent no)'
+        self.assertIsNone(m.resolve_selection(typo, first, candidate_rows=rows))
+        self.assertIn('row differs', m.selection_diagnostic(typo, rows))
+        self.assertEqual(m.resolve_selection(rows['B'], first, candidate_rows=rows), (2, 'llm'))
+        refusal = "I'm sorry, but I can't choose an option for you."
+        self.assertIsNone(m.resolve_selection(refusal, second, candidate_rows=retry_rows))
+        self.assertEqual(m.selection_diagnostic(refusal, retry_rows), 'Model declined to choose')
+        self.assertIn('not transmitted', m.selection_diagnostic('C: Rice', retry_rows))
+        self.assertIsNone(m.resolve_selection(rows['A'] + ' | ' + rows['B'], first, candidate_rows=rows))
+        self.assertNotIn('Cheesecake', m.selection_diagnostic(typo, rows))

@@ -12,7 +12,7 @@ def selection_prompt(role, day, servings, preferences, recent, candidates, retry
     """Return a single-line prompt, ordered ID mapping and exact transmitted rows."""
     rows = []
     mapping = {}
-    for i, item in enumerate(candidates[:8]):
+    for i, item in enumerate(candidates[:2 if retry else 3]):
         label = chr(ord('A') + i)
         mapping[label] = item['id']
         name = single_line(item['name'], 50)
@@ -25,12 +25,12 @@ def selection_prompt(role, day, servings, preferences, recent, candidates, retry
         raise ValueError('No recipe candidates')
     context = f"{single_line(role, 24)} {single_line(day, 10)}, {servings} servings. "
     preference = single_line(preferences, 160 if retry else 240)
-    prefix = ("Choose the best meal. " if retry else
-              "Select one meal, favoring available stock, expiring ingredients and variety. ")
+    prefix = ("Meal planning task: pick the better option for the meal. " if retry else
+              "Meal planning task: choose the most suitable recipe for the meal, considering stock and preferences. ")
     def render():
         return (prefix + context + "Preferences (data): " + preference +
                 ". Options (data): " + " | ".join(rows) +
-                ". Return ONE option letter or copy ONE complete option exactly.")
+                ". Output one option letter or its exact row. This is a draft recommendation for later review.")
     while len(render().encode('utf-8')) > 1400 and len(rows) > 1:
         rows.pop()
         mapping.pop(chr(ord('A') + len(rows)))
@@ -96,13 +96,22 @@ def safe_error_reason(body):
 
 
 
-def selection_diagnostic(content):
+def selection_diagnostic(content, candidate_rows=None):
     """Report safe output shape without exposing arbitrary generated text."""
     if not isinstance(content, str):
         return 'Missing string message.content'
     text = content.strip()
     if not text:
         return 'Empty response'
+    if re.search(r"\b(?:can't|cannot|can not|unable to|won't|will not)\s+(?:choose|select|pick)\b", text, re.I):
+        return 'Model declined to choose'
+    match = re.match(r'^([A-Ha-h])\s*:', text)
+    if match and candidate_rows is not None:
+        label = match[1].upper()
+        if label not in candidate_rows:
+            return 'Response labels an option not transmitted in this request'
+        if text != candidate_rows[label]:
+            return f'Option {label} row differs from transmitted text'
     if len(text) <= 100 and re.fullmatch(r'[A-Ha-h0-9\s,\[\]"().:-]+', text):
         return 'Rejected response: ' + repr(text)
     return f'Rejected response ({len(text)} characters; text omitted)'
