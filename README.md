@@ -2,7 +2,7 @@
 
 ![Grocy AI Meal Planner icon](custom_components/grocy_ai_meal_planner/brand/icon.png)
 
-Version 0.3.8 — bounded inference timeout defaults
+Version 0.3.9 — exact option-row response compatibility
 
 [![HACS / Marketplace validation](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hacs.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hacs.yml) [![Hassfest](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hassfest.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hassfest.yml) [![Planner tests](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/tests.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/tests.yml)
 
@@ -13,6 +13,10 @@ Local AI-powered meal planning for Home Assistant and Grocy. Uses an Ollama-comp
 Inference now has a configurable total deadline of 300 seconds (5 minutes) per request, including server queue time, with a 60-second TCP connection limit and no separate socket-read deadline. Configure `llm_timeout` (60–900 seconds) in integration options or override it for a single Generate action. Changes to this operational timeout do not invalidate an existing draft. Previously saved timeout values outside the new range use the new 300-second default; valid saved values remain unchanged. Out-of-range action overrides are rejected. Grocy requests retain their 30-second deadline; model discovery uses 60 seconds. Inference timeouts pause the draft without automatic retries, since the shared server may still be processing the request. Resume when the server is available. This does not alter upstream proxy or server-side timeouts, and invalid model responses still fail validation independently of the timeout.
 
 For troubleshooting rejected model responses, `debug_model_output: true` on the Generate action logs a bounded preview of each rejected response to the local Home Assistant log. Off by default. The model may echo private recipe names or preferences, so enable only for a diagnostic run and redact logs before sharing. The option is not persisted in the draft.
+
+## Exact option-row responses
+
+Version 0.3.9 accepts a single candidate letter or an exact copy of one complete option row transmitted in the current inference request. The row is validated against the request-specific shortlist after any prompt truncation; its original recipe ID is used and the selection is counted as `llm`, not `ranked_fallback`. Modified rows, mismatched labels, multiple options and rows from a different prompt format remain invalid. Existing drafts and the five-minute default inference timeout are unchanged. Exact option echoes identify a candidate but do not prove that the model reasoned about suitability or inventory; review the proposal as usual.
 
 ## Selection quality safeguards
 

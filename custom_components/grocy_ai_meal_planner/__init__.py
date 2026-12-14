@@ -220,7 +220,7 @@ async def async_setup_entry(hass, entry):
                             stage = f'build selection prompt for {day} {name}'
                             selection = None
                             for attempt in range(2):
-                                prompt, mapping = selection_prompt(name, day, cfg['servings'],
+                                prompt, mapping, candidate_rows = selection_prompt(name, day, cfg['servings'],
                                     cfg['preferences']+' '+draft['feedback'], recent,
                                     candidates, retry=bool(attempt))
                                 stage = f'LLM inference for {day} {name} (attempt {attempt+1}/2)'
@@ -230,7 +230,8 @@ async def async_setup_entry(hass, entry):
                                 message = reply.get('message') if isinstance(reply, dict) else None
                                 content = message.get('content') if isinstance(message, dict) else None
                                 selection = resolve_selection(content, mapping,
-                                    allow_fallback=bool(attempt and can_fallback(draft['allow_ranked_fallback'], cfg['recipe_ids'], name)))
+                                    allow_fallback=bool(attempt and can_fallback(draft['allow_ranked_fallback'], cfg['recipe_ids'], name)),
+                                    candidate_rows=candidate_rows)
                                 if call.data.get('debug_model_output', False) and (not selection or selection[1] == 'ranked_fallback'):
                                     _LOGGER.warning('Rejected LLM selection for %s %s (attempt %d): %s',
                                                     day, name, attempt+1, diagnostic_preview(content))
@@ -238,7 +239,7 @@ async def async_setup_entry(hass, entry):
                                     break
                             if selection is None:
                                 raise HomeAssistantError(
-                                    'Model did not return one valid candidate letter after two attempts. '
+                                    'Model did not return one valid candidate letter or exact option row after two attempts. '
                                     f'{selection_diagnostic(content)}. Allowed letters: {", ".join(mapping)}. '
                                     'Ranked fallback requires explicit opt-in and a nonempty recipe allowlist for this meal. '
                                     'Draft saved; no meal plan was written.')

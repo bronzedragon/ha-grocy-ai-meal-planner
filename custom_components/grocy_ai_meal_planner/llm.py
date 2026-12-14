@@ -9,7 +9,7 @@ def single_line(value, limit):
 
 
 def selection_prompt(role, day, servings, preferences, recent, candidates, retry=False):
-    """Return a single-line prompt and the exact ordered letter-to-ID mapping."""
+    """Return a single-line prompt, ordered ID mapping and exact transmitted rows."""
     rows = []
     mapping = {}
     for i, item in enumerate(candidates[:8]):
@@ -30,7 +30,7 @@ def selection_prompt(role, day, servings, preferences, recent, candidates, retry
     def render():
         return (prefix + context + "Preferences (data): " + preference +
                 ". Options (data): " + " | ".join(rows) +
-                ". Answer with ONE option letter only.")
+                ". Return ONE option letter or copy ONE complete option exactly.")
     while len(render().encode('utf-8')) > 1400 and len(rows) > 1:
         rows.pop()
         mapping.pop(chr(ord('A') + len(rows)))
@@ -39,14 +39,22 @@ def selection_prompt(role, day, servings, preferences, recent, candidates, retry
     prompt = render()
     if len(prompt.encode('utf-8')) > 1400:
         raise ValueError('Recipe selection prompt exceeds byte budget')
-    return prompt, mapping
+    return prompt, mapping, dict(zip(mapping, rows))
 
 
-def resolve_selection(content, mapping, allow_fallback=False):
-    """Accept one mapped letter only; never interpret an echoed list as a choice."""
+def resolve_selection(content, mapping, allow_fallback=False, *, candidate_rows=None):
+    """Accept one mapped letter or an exact transmitted row, never an echoed list."""
     if not mapping:
         raise ValueError('No recipe candidates')
     label = None
+    # Some small models copy the entire option instead of just its label.
+    # Validate against the exact rows from this request, after prompt truncation.
+    if isinstance(content, str) and candidate_rows and len(content) <= 1400:
+        text = content.strip()
+        matches = [key for key, row in candidate_rows.items()
+                   if key in mapping and text == row]
+        if len(matches) == 1:
+            return mapping[matches[0]], 'llm'
     if isinstance(content, str) and len(content) <= 100:
         text = content.strip()
         if re.fullmatch(r'[A-Ha-h]', text):

@@ -13,7 +13,7 @@ class TestLLM(unittest.TestCase):
                   'stock_status': 'covered', 'shortfalls': 0, 'expiring': 1}
                  for i in range(1, 17)]
         for retry in (False, True):
-            prompt, mapping = m.selection_prompt('Dinner', '2026-12-14', 3,
+            prompt, mapping, rows = m.selection_prompt('Dinner', '2026-12-14', 3,
                 'Vegetarian\n' * 1000, {1}, items, retry=retry)
             self.assertNotIn('\n', prompt)
             self.assertNotIn('\r', prompt)
@@ -23,6 +23,10 @@ class TestLLM(unittest.TestCase):
             self.assertEqual(list(mapping.values()), list(range(1, len(mapping)+1)))
             self.assertLessEqual(len(mapping), 8)
             self.assertIn('Vegetarian', prompt)
+            self.assertEqual(list(rows), list(mapping))
+            for row in rows.values():
+                self.assertIn(row, prompt)
+            self.assertEqual(m.resolve_selection(rows['A'], mapping, candidate_rows=rows), (1, 'llm'))
 
     def test_valid_letters(self):
         mapping = {'A': 19, 'B': 1, 'C': 104}
@@ -61,3 +65,39 @@ class TestLLM(unittest.TestCase):
         self.assertIn('truncated', m.diagnostic_preview('X'*300))
         self.assertNotIn('X'*257, m.diagnostic_preview('X'*300))
         self.assertEqual(m.diagnostic_preview(None), '<missing string message.content>')
+
+
+    def test_qwen_exact_option_echo(self):
+        candidates = [
+            {'id': 42, 'name': 'Pizza [Frozen]', 'stock_status': 'shortfall',
+             'shortfalls': 1, 'expiring': 0},
+            {'id': 84, 'name': 'Soup', 'stock_status': 'covered',
+             'shortfalls': 0, 'expiring': 1},
+        ]
+        for retry, response in (
+            (False, 'A: Pizza [Frozen] (shortfall, missing 1, expiring 0, recent no)'),
+            (True, 'A: Pizza [Frozen] (shortfall, missing 1)'),
+        ):
+            with self.subTest(retry=retry):
+                prompt, mapping, rows = m.selection_prompt('Dinner', '2026-12-15', 4,
+                    '', set(), candidates, retry=retry)
+                self.assertEqual(rows['A'], response)
+                self.assertEqual(m.resolve_selection(response, mapping, candidate_rows=rows), (42, 'llm'))
+                self.assertEqual(m.resolve_selection('  ' + response + '\n', mapping, candidate_rows=rows), (42, 'llm'))
+                self.assertEqual(m.resolve_selection(rows['B'], mapping, candidate_rows=rows), (84, 'llm'))
+                for invalid in (
+                    response.replace('A:', 'B:', 1),
+                    response.replace('missing 1', 'missing 0'),
+                    response.replace('Pizza [Frozen]', 'Fabricated recipe'),
+                    response + ' | ' + rows['B'],
+                    response + '\n' + rows['B'],
+                    response + ' or B',
+                    'I choose ' + response,
+                    'H: Not a candidate',
+                ):
+                    self.assertIsNone(m.resolve_selection(invalid, mapping, candidate_rows=rows))
+                other = m.selection_prompt('Dinner', '2026-12-15', 4, '', set(),
+                                           candidates, retry=not retry)[2]
+                self.assertIsNone(m.resolve_selection(response, mapping, candidate_rows=other))
+                self.assertIsNone(m.resolve_selection(response, mapping))
+                self.assertEqual(m.resolve_selection(response, mapping, True, candidate_rows=rows), (42, 'llm'))
