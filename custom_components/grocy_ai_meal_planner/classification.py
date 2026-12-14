@@ -12,7 +12,8 @@ def classify(recipe):
     if recipe.get('type') != 'normal':
         return set(), 'non_recipe'
     fields = recipe.get('userfields')
-    if fields is None:
+    # Grocy can serialize an empty PHP array as [] instead of {}.
+    if fields is None or fields == []:
         return set(), 'unclassified'
     if not isinstance(fields, dict):
         return set(), 'invalid'
@@ -67,6 +68,12 @@ def catalog(recipes, allowlists, *, allow_unclassified=False):
                      'classification': status,
                      'tagged_roles': [role for role in ROLES if role in roles],
                      'eligible_roles': [role for role in ROLES if rid in eligible[role]]})
+    statuses = {}
+    for row in rows:
+        status = row['classification']
+        statuses[status] = statuses.get(status, 0) + 1
     return {'counts': {role: len(ids) for role, ids in eligible.items()},
+            'classification_counts': statuses,
+            'allowlist_counts': {role: len(allowlists[role]) if role in allowlists else None for role in ROLES},
             'unclassified_count': sum(row['classification'] == 'unclassified' for row in rows),
             'recipes': rows}

@@ -1,16 +1,18 @@
 {
   "domain": "grocy_ai_meal_planner",
   "name": "Grocy AI Meal Planner",
+  "after_dependencies": [
+    "ai_task"
+  ],
   "codeowners": [
     "@bronzedragon"
   ],
   "config_flow": true,
   "dependencies": [],
-  "after_dependencies": ["ai_task"],
   "documentation": "https://github.com/bronzedragon/ha-grocy-ai-meal-planner",
   "integration_type": "service",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/bronzedragon/ha-grocy-ai-meal-planner/issues",
   "requirements": [],
-  "version": "0.4.1"
+  "version": "0.4.2"
 }

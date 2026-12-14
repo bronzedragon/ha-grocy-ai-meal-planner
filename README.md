@@ -2,11 +2,15 @@
 
 ![Grocy AI Meal Planner icon](custom_components/grocy_ai_meal_planner/brand/icon.png)
 
-Version 0.4.1 — native Home Assistant AI Task provider
+Version 0.4.2 — AI Task recipe eligibility compatibility
 
 [![HACS / Marketplace validation](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hacs.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hacs.yml) [![Hassfest](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hassfest.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hassfest.yml) [![Planner tests](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/tests.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/tests.yml)
 
 Local AI-powered meal planning for Home Assistant and Grocy. Uses an Ollama-compatible server, including Hailo-Ollama. The LLM selects existing recipe IDs only and receives no Grocy API credentials or write tools. The integration creates approved meal entries without consuming stock, modifying recipes or creating shopping lists.
+
+## AI Task eligibility troubleshooting
+
+Empty Grocy Userfields arrays (`[]`), empty objects and missing/null metadata are treated as unclassified. AI Task mode accepts these normal recipes unless a role-specific allowlist excludes them; local mode still requires explicit eligibility. The read-only `recipe_catalog` response now reports the active inference provider, selected AI Task entity, classification counts, and per-role allowlist sizes (`null` means unrestricted, `0` means explicitly empty). No automatic provider change or fallback occurs. Existing compatible drafts remain valid. Full-window planning is not part of this compatibility patch.
 
 ## Inference providers
 

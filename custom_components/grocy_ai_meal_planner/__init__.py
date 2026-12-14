@@ -227,10 +227,14 @@ async def async_setup_entry(hass, entry):
                                                               cfg['servings'], date.fromisoformat(day),
                                                               limit=len(inventory.recipes) if cloud else 3)
                             if not candidates:
+                                report = catalog(recipes, cfg['recipe_ids'], allow_unclassified=cloud)
                                 raise HomeAssistantError(f'No eligible non-repeating recipes for {day} {name}. '
-                                    f'{len(eligible[name])} recipes classified for {name}. '
-                                    'Set Grocy recipe meal_roles or a role-specific recipe ID allowlist; '
-                                    'recipes cannot repeat within seven calendar days. Draft retained.')
+                                    f"Provider: {cfg['provider']}; {len(eligible[name])} eligible before repeat exclusion; "
+                                    f"allowlist size: {report['allowlist_counts'][name]} (None means unrestricted); "
+                                    f"classification counts: {report['classification_counts']}. "
+                                    'Run recipe_catalog for details. '
+                                    'AI Task permits unclassified recipes; local Ollama requires classification or allowlists. '
+                                    'Draft retained.')
                             reason = None
                             if cloud:
                                 stage = f'AI Task inference for {day} {name}'
@@ -329,8 +333,11 @@ async def async_setup_entry(hass, entry):
         """Read-only inventory-independent classification report."""
         require_active()
         current = effective_settings(entry.data, entry.options)
-        return catalog(await get('/objects/recipes'), current['recipe_ids'],
-                       allow_unclassified=current['provider'] == 'ha_ai_task')
+        report = catalog(await get('/objects/recipes'), current['recipe_ids'],
+                         allow_unclassified=current['provider'] == 'ha_ai_task')
+        report['inference_provider'] = current['provider']
+        report['ai_task_entity'] = current['ai_task_entity'] if current['provider'] == 'ha_ai_task' else None
+        return report
 
     async def discard_draft(call):
         """Remove an incomplete draft without changing Grocy or a prior proposal."""

@@ -49,3 +49,20 @@ class TestClassification(unittest.TestCase):
         self.assertEqual(result, {'Breakfast': {3,6}, 'Lunch': {4,6}, 'Dinner': {4,5,6}})
         result = m.eligible_ids(self.recipes, {'Dinner': [5]}, allow_unclassified=True)
         self.assertEqual(result['Dinner'], {5})
+
+    def test_empty_userfields_compatible_with_ai_task(self):
+        for fields in ([], {}, None):
+            row = {'id': 10, 'name': 'Chicken and Rice', 'type': 'normal', 'userfields': fields}
+            self.assertEqual(m.classify(row), (set(), 'unclassified'))
+            self.assertEqual(m.eligible_ids([row], {}, allow_unclassified=True)['Dinner'], {10})
+            self.assertEqual(m.eligible_ids([row], {})['Dinner'], set())
+            self.assertEqual(m.eligible_ids([row], {'Dinner': []}, allow_unclassified=True)['Dinner'], set())
+        row['userfields'] = ['invalid']
+        self.assertEqual(m.classify(row)[1], 'invalid')
+        self.assertEqual(m.eligible_ids([row], {}, allow_unclassified=True)['Dinner'], set())
+
+    def test_catalog_diagnostics(self):
+        report = m.catalog(self.recipes, {'Dinner': []}, allow_unclassified=True)
+        self.assertEqual(report['allowlist_counts'], {'Breakfast': None, 'Lunch': None, 'Dinner': 0})
+        self.assertEqual(report['classification_counts']['unclassified'], 1)
+        self.assertEqual(report['counts']['Dinner'], 0)
