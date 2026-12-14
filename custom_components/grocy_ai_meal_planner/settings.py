@@ -3,9 +3,9 @@ from urllib.parse import urlsplit
 import json
 
 ROLES = ('Breakfast', 'Lunch', 'Dinner')
-DEFAULT_LLM_TIMEOUT = 1800
+DEFAULT_LLM_TIMEOUT = 300
 MIN_LLM_TIMEOUT = 60
-MAX_LLM_TIMEOUT = 7200
+MAX_LLM_TIMEOUT = 900
 DEFAULTS = {'model': 'qwen2.5:1.5b', 'servings': 3, 'planning_days': 21,
             'weekday_sections': ['Dinner'], 'weekend_sections': list(ROLES),
             'preferences': '', 'recipe_ids': {}, 'llm_timeout': DEFAULT_LLM_TIMEOUT}
@@ -31,7 +31,14 @@ def llm_base(value):
 
 
 def effective_settings(data, options):
-    return {**DEFAULTS, **data, **options}
+    merged = {**DEFAULTS, **data, **options}
+    # Older versions allowed longer timeouts. Keep valid settings and use the
+    # new default for obsolete or malformed persisted values without blocking setup.
+    try:
+        merged['llm_timeout'] = inference_timeout(merged['llm_timeout'])
+    except ValueError:
+        merged['llm_timeout'] = DEFAULT_LLM_TIMEOUT
+    return merged
 
 
 def inference_timeout(value):
@@ -43,7 +50,7 @@ def inference_timeout(value):
     except (TypeError, ValueError, OverflowError) as err:
         raise ValueError('Invalid inference timeout') from err
     if (not isinstance(value, str) and timeout != value) or not MIN_LLM_TIMEOUT <= timeout <= MAX_LLM_TIMEOUT:
-        raise ValueError('Inference timeout must be between 60 and 7200 seconds')
+        raise ValueError('Inference timeout must be between 60 and 900 seconds')
     return timeout
 
 

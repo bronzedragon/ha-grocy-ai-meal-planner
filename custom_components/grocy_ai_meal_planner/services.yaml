@@ -22,7 +22,7 @@ generate:
       selector:
         number:
           min: 60
-          max: 7200
+          max: 900
           mode: box
     debug_model_output:
       name: Log rejected model responses

@@ -44,12 +44,20 @@ class TestSettings(unittest.TestCase):
         self.assertEqual(cfg['planning_days'], 21)
 
     def test_inference_timeout_default_override_and_limits(self):
-        self.assertEqual(s.effective_settings({}, {})['llm_timeout'], 1800)
-        self.assertEqual(s.effective_settings({'llm_timeout': 120}, {'llm_timeout': 3600})['llm_timeout'], 3600)
-        self.assertEqual(s.normalize_policy(self.values, self.names, ['local:1'])['llm_timeout'], 1800)
-        self.assertEqual(s.normalize_policy({**self.values, 'llm_timeout': 3600}, self.names, ['local:1'])['llm_timeout'], 3600)
-        for value in (60, 1800, 7200, '3600'):
+        self.assertEqual(s.effective_settings({}, {})['llm_timeout'], 300)
+        self.assertEqual(s.effective_settings({'llm_timeout': 120}, {'llm_timeout': 600})['llm_timeout'], 600)
+        self.assertEqual(s.normalize_policy(self.values, self.names, ['local:1'])['llm_timeout'], 300)
+        self.assertEqual(s.normalize_policy({**self.values, 'llm_timeout': 600}, self.names, ['local:1'])['llm_timeout'], 600)
+        for value in (60, 300, 900, '600'):
             self.assertEqual(s.inference_timeout(value), int(value))
-        for value in (0, 59, 7201, 60.5, True, None, float('inf'), 'invalid'):
+        for value in (0, 59, 901, 1800, 7200, 60.5, True, None, float('inf'), 'invalid'):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 s.inference_timeout(value)
+
+    def test_legacy_timeout_settings(self):
+        for value in (1800, 7200, 59, None, 'invalid'):
+            with self.subTest(value=value):
+                self.assertEqual(s.effective_settings({'llm_timeout': value}, {})['llm_timeout'], 300)
+                self.assertEqual(s.effective_settings({'llm_timeout': 120}, {'llm_timeout': value})['llm_timeout'], 300)
+        self.assertEqual(s.effective_settings({'llm_timeout': 900}, {})['llm_timeout'], 900)
+        self.assertEqual(s.effective_settings({'llm_timeout': 1800}, {'llm_timeout': 600})['llm_timeout'], 600)

@@ -28,7 +28,7 @@
           "llm_timeout": "LLM inference timeout (seconds)"
         },
         "data_description": {
-          "llm_timeout": "Total time allowed for a single inference request, including time queued on a shared server. Default 1800 seconds; range 60–7200."
+          "llm_timeout": "Total time allowed for a single inference request, including time queued on a shared server. Default 300 seconds; range 60–900."
         }
       }
     },
@@ -65,7 +65,7 @@
           "llm_timeout": "LLM inference timeout (seconds)"
         },
         "data_description": {
-          "llm_timeout": "Total time allowed for a single inference request, including time queued on a shared server. Default 1800 seconds; range 60–7200."
+          "llm_timeout": "Total time allowed for a single inference request, including time queued on a shared server. Default 300 seconds; range 60–900."
         }
       }
     },
