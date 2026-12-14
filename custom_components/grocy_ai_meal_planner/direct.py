@@ -51,16 +51,22 @@ def relevant_history(history, targets):
     return rows
 
 
+def slot_candidates(fields, eligible, existing):
+    """Stable, dense, one-based choices over exact date-specific eligible IDs."""
+    result = {}
+    for field, day, sid, role in fields:
+        allowed = sorted(rid for rid in eligible[role] if not conflicts(day, rid, existing))
+        if not allowed:
+            raise ValueError(f'No eligible non-repeating recipes for {day} {role} after existing meal exclusions')
+        result[field] = allowed
+    return result
+
+
 def build_payload(entity, targets, roles, eligible, inventory, servings, preferences, history, *, previous_violation=None):
     fields = slot_fields(targets, roles)
     existing = relevant_history(history, targets)
-    allowed_by_field = {}
-    for field, day, sid, role in fields:
-        allowed = {rid for rid in eligible[role] if not conflicts(day, rid, existing)}
-        if not allowed:
-            raise ValueError(f'No eligible non-repeating recipes for {day} {role} after existing meal exclusions')
-        allowed_by_field[field] = allowed
-    wanted = set().union(*allowed_by_field.values())
+    allowed_by_field = slot_candidates(fields, eligible, existing)
+    wanted = {rid for allowed in allowed_by_field.values() for rid in allowed}
     recipes = []
     product_ids = set()
     for rid in sorted(wanted):
@@ -93,9 +99,9 @@ def build_payload(entity, targets, roles, eligible, inventory, servings, prefere
                            abs((date.fromisoformat(day) - date.fromisoformat(other_day)).days) < 7]
         slots.append({'field': field, 'day': day, 'role': role,
                       'allowed_recipe_ids': sorted(allowed), 'must_differ_from': forbidden_equal})
-        structure[field] = {'description': f'Recipe ID for {day} {role} from this slot allowed_recipe_ids; 0 only if impossible',
+        structure[field] = {'description': f'One-based INDEX into allowed_recipe_ids for {day} {role} (1 to {len(allowed)}), NOT a recipe ID; 0 only if impossible',
                             'required': True, 'selector': {'number': {
-                                'min': 0, 'max': max(allowed), 'step': 1}}}
+                                'min': 0, 'max': len(allowed), 'step': 1}}}
         structure[field + '_reason'] = {'description': f'Brief suitability and stock rationale for {day} {role}, or reason no meal qualifies',
                                        'required': True, 'selector': {'text': {}}}
     data = {'servings_per_meal': servings, 'preferences': preferences, 'slots': slots,
@@ -107,13 +113,16 @@ def build_payload(entity, targets, roles, eligible, inventory, servings, prefere
         data['previous_validation_error'] = previous_violation[:500]
     instructions = (
         'Create a future draft meal plan for ALL requested slots in one response. '
-        'Return exactly the requested structured fields. Use only listed recipe IDs eligible for the slot role. '
+        'Return exactly the requested structured fields. Each slot field is a ONE-BASED INDEX, never a raw recipe ID. '
+        'Example: if allowed_recipe_ids is [5,9], return 2 to choose recipe ID 9. '
+        'Use that slot own list; index 1 means its first recipe ID. Index 0 means no suitable option. '
         'Choose appropriate standalone meals, not ingredients, sides, desserts or beverages. '
-        'HARD CONSTRAINTS: every nonzero ID must be in its own slot allowed_recipe_ids. '
+        'HARD CONSTRAINTS: each positive index must be within its own slot allowed_recipe_ids list length. '
         'These lists already exclude recipes scheduled in Grocy within six calendar days before or after that slot. '
-        'For every field in must_differ_from, choose a different recipe ID from the current field. '
+        'For every field in must_differ_from, the DECODED recipe IDs must differ, even if their indices differ. '
         'Seven days apart is allowed; six days or less is not, across all meal roles. '
-        'Before returning, check every slot ID against its list and every must_differ_from pair for equality. '
+        'Before returning, decode all indices and check all must_differ_from pairs for recipe ID equality. '
+        'Each reason must describe the recipe at the selected index. '
         'If previous_validation_error is present, correct that violation while checking the entire new plan. '
         'Prefer variety across the whole window. '
         'Respect household preferences and restrictions. Prefer verified available stock and use expiring lots before expiry. '
@@ -139,16 +148,21 @@ def validate_response(response, targets, roles, eligible, history):
     if not isinstance(data, dict) or set(data) != expected:
         raise ValueError('Direct AI Task response has missing or unexpected slot fields')
     prior = relevant_history(history, targets)
+    allowed_by_field = slot_candidates(fields, eligible, prior)
     result = {}
     for field, day, sid, role in fields:
-        rid, reason = data[field], data[field + '_reason']
-        if (type(rid) not in (int, float) or
-                (isinstance(rid, float) and not rid.is_integer()) or
+        choice, reason = data[field], data[field + '_reason']
+        if (type(choice) not in (int, float) or
+                (isinstance(choice, float) and not choice.is_integer()) or
                 not isinstance(reason, str) or not reason.strip()):
-            raise ValueError(f'Invalid recipe ID or rationale for {day} {role}')
-        rid = int(rid)
-        if rid == 0:
+            raise ValueError(f'Invalid candidate index or rationale for {day} {role}')
+        choice = int(choice)
+        if choice == 0:
             raise DirectAbstention(f'{day} {role}', reason)
+        allowed = allowed_by_field[field]
+        if not 1 <= choice <= len(allowed):
+            raise DirectConstraintError(f'Candidate index {choice} outside 1–{len(allowed)} for {day} {role}; return a slot-local index, not a recipe ID')
+        rid = allowed[choice - 1]
         if rid not in eligible[role]:
             raise DirectConstraintError(f'Recipe ID {rid} is not eligible for {day} {role}')
         dates = conflicts(day, rid, prior)
