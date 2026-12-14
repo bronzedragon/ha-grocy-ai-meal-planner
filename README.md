@@ -2,7 +2,7 @@
 
 ![Grocy AI Meal Planner icon](custom_components/grocy_ai_meal_planner/brand/icon.png)
 
-Version 0.4.2 — AI Task recipe eligibility compatibility
+Version 0.4.3 — future-meal stock policy and AI Task abstention diagnostics
 
 [![HACS / Marketplace validation](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hacs.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hacs.yml) [![Hassfest](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hassfest.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hassfest.yml) [![Planner tests](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/tests.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/tests.yml)
 
@@ -11,6 +11,10 @@ Local AI-powered meal planning for Home Assistant and Grocy. Uses an Ollama-comp
 ## AI Task eligibility troubleshooting
 
 Empty Grocy Userfields arrays (`[]`), empty objects and missing/null metadata are treated as unclassified. AI Task mode accepts these normal recipes unless a role-specific allowlist excludes them; local mode still requires explicit eligibility. The read-only `recipe_catalog` response now reports the active inference provider, selected AI Task entity, classification counts, and per-role allowlist sizes (`null` means unrestricted, `0` means explicitly empty). No automatic provider change or fallback occurs. Existing compatible drafts remain valid. Full-window planning is not part of this compatibility patch.
+
+## AI Task future meal selection
+
+A planned meal may require purchasing ingredients or verifying uncertain stock. The AI Task prompt now explicitly allows this unless household preferences prohibit it, while preferring suitable meals with verified stock. Explicit restrictions still apply and inventory shortages remain visible for household review; no automatic shopping, inventory changes or fallback are introduced. A valid zero recipe ID still pauses generation. The error reports candidate stock-status counts; opt-in `debug_model_output: true` logs the model's abstention rationale (up to 500 characters, escaped) to local HA logs. This may contain private recipe or preference information, so redact it before sharing. Existing compatible drafts can resume without discarding. Full-window planning is deferred to a subsequent release.
 
 ## Inference providers
 

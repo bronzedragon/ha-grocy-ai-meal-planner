@@ -23,7 +23,8 @@ from .llm import selection_prompt, safe_error_reason, resolve_selection, selecti
 from .quality import recent_ids, can_fallback, all_fallback
 from .draft import draft_settings, ordered_targets, reusable_entries, progress
 from .classification import eligible_ids, catalog
-from .ai_task_provider import task_payload, validate_task_response
+from .ai_task_provider import (task_payload, validate_task_response,
+                               NoSuitableRecipe, candidate_summary)
 
 DOMAIN = 'grocy_ai_meal_planner'
 _LOGGER = logging.getLogger(__name__)
@@ -250,6 +251,16 @@ async def async_setup_entry(hass, entry):
                                     rid, reason = validate_task_response(reply, {r['id'] for r in candidates})
                                 except asyncio.TimeoutError:
                                     raise HomeAssistantError(f'AI Task exceeded {llm_timeout} seconds. Draft retained; no automatic retry.') from None
+                                except NoSuitableRecipe as err:
+                                    counts = candidate_summary(candidates)
+                                    if call.data.get('debug_model_output', False):
+                                        _LOGGER.warning('AI Task abstained for %s %s: %s; candidate stock counts: %s',
+                                                        day, name, repr(err.reason), counts)
+                                    raise HomeAssistantError(
+                                        f'AI Task found no suitable recipe among {len(candidates)} eligible candidates '
+                                        f'(projected stock: {counts}). '
+                                        'Use debug_model_output: true to log the bounded model rationale. '
+                                        'Draft retained; no meal plan was written.') from None
                                 except ValueError as err:
                                     raise HomeAssistantError(f'{err}. Draft retained; no meal plan was written.') from None
                                 except HomeAssistantError:
