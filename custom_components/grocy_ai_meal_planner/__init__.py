@@ -7,6 +7,7 @@ import uuid
 import aiohttp
 import voluptuous as vol
 from homeassistant import config_entries
+from homeassistant.core import SupportsResponse
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from .settings import (grocy_base, llm_base, effective_settings, resolve_sections,
@@ -21,11 +22,12 @@ from .inventory import Inventory
 from .llm import selection_prompt, safe_error_reason, resolve_selection, selection_diagnostic, diagnostic_preview
 from .quality import recent_ids, can_fallback, all_fallback
 from .draft import draft_settings, ordered_targets, reusable_entries, progress
+from .classification import eligible_ids, catalog
 
 DOMAIN = 'grocy_ai_meal_planner'
 _LOGGER = logging.getLogger(__name__)
 SIGNAL = DOMAIN + '_updated'
-SERVICES = ('generate', 'approve', 'reject', 'acknowledge_reconciliation', 'discard_draft')
+SERVICES = ('generate', 'approve', 'reject', 'acknowledge_reconciliation', 'discard_draft', 'recipe_catalog')
 CONFIG_SCHEMA = vol.Schema({DOMAIN: vol.Schema({
     vol.Required('grocy_url'): cv.url,
     vol.Required('grocy_api_key'): cv.string,
@@ -182,12 +184,14 @@ async def async_setup_entry(hass, entry):
                         get('/objects/recipes'), get('/objects/recipes_pos'),
                         get('/objects/stock'), get('/objects/products'),
                         get('/objects/quantity_unit_conversions'), get('/objects/recipes_nestings'))
+                    stage = 'classify recipes by meal role'
+                    eligible = eligible_ids(recipes, cfg['recipe_ids'])
                     stage = 'build inventory projection'
                     inventory = Inventory(recipes, positions, products, stock, conversions, nestings, today)
                     inventory.reserve_existing(existing, end)
                     history = [r for r in existing if r.get('recipe_id')]
                     saved = reusable_entries(draft['entries'], targets, selected, section_names,
-                                             inventory.recipes, cfg['recipe_ids'], cfg['servings'])
+                                             inventory.recipes, eligible, cfg['servings'])
                     # Keep valid checkpoints, including later ones if a new gap appeared.
                     draft['entries'] = list(saved.values())
                     draft['progress'] = progress(targets, draft['entries'], None)
@@ -213,10 +217,13 @@ async def async_setup_entry(hass, entry):
                                 return
                             publish()
                             stage = f'rank recipes for {day} {name}'
-                            candidates = inventory.candidates(cfg['recipe_ids'].get(name), recent,
+                            candidates = inventory.candidates(eligible[name], recent,
                                                               cfg['servings'], date.fromisoformat(day), limit=3)
                             if not candidates:
-                                raise HomeAssistantError(f'No eligible non-repeating recipes for {day} {name}. Expand the recipe allowlist or add recipes. A recipe cannot repeat within seven calendar days; draft retained.')
+                                raise HomeAssistantError(f'No eligible non-repeating recipes for {day} {name}. '
+                                    f'{len(eligible[name])} recipes classified for {name}. '
+                                    'Set Grocy recipe meal_roles or a role-specific recipe ID allowlist; '
+                                    'recipes cannot repeat within seven calendar days. Draft retained.')
                             stage = f'build selection prompt for {day} {name}'
                             selection = None
                             for attempt in range(2):
@@ -287,6 +294,12 @@ async def async_setup_entry(hass, entry):
             await notify('Grocy meal plan — review',
                          f"Proposal: {state['proposal_id']}\n\n{summary or 'All selected slots already occupied.'}\n\nStock projection is a snapshot, not a guarantee. Review shortages, unknown quantities and any ranked fallback selections before approval.")
 
+    async def recipe_catalog(call):
+        """Read-only inventory-independent classification report."""
+        require_active()
+        current = effective_settings(entry.data, entry.options)
+        return catalog(await get('/objects/recipes'), current['recipe_ids'])
+
     async def discard_draft(call):
         """Remove an incomplete draft without changing Grocy or a prior proposal."""
         async with lock:
@@ -316,6 +329,10 @@ async def async_setup_entry(hass, entry):
             existing = await get('/objects/meal_plan')
             recipes = await get('/objects/recipes')
             valid = {int(r['id']):str(r['name'])[:100] for r in recipes if r.get('type')=='normal'}
+            current = effective_settings(entry.data, entry.options)
+            eligible = eligible_ids(recipes, current['recipe_ids'])
+            if any(r['recipe_id'] not in eligible.get(r.get('role', r['section']), set()) for r in entries):
+                raise HomeAssistantError('A proposed recipe is no longer eligible for its meal role. Reject and regenerate.')
             sections = {int(r['id']):str(r['name']) for r in await get('/objects/meal_plan_sections')}
             occupied = {(str(r['day'])[:10],int(r['section_id'])) for r in existing}
             if any((r['day'],r['section_id']) in occupied or valid.get(r['recipe_id']) != r['recipe'] or
@@ -374,6 +391,8 @@ async def async_setup_entry(hass, entry):
         vol.Optional('llm_timeout'):inference_timeout,
         vol.Optional('debug_model_output', default=False):cv.boolean,
         vol.Optional('max_steps'):vol.All(vol.Coerce(int),vol.Range(min=1,max=126))}))
+    hass.services.async_register(DOMAIN,'recipe_catalog',recipe_catalog,
+        schema=vol.Schema({}), supports_response=SupportsResponse.ONLY)
     hass.services.async_register(DOMAIN,'discard_draft',discard_draft,
         schema=vol.Schema({vol.Required('draft_id'):cv.string}))
     for name, handler in [('approve',approve),('reject',reject),('acknowledge_reconciliation',acknowledge)]:

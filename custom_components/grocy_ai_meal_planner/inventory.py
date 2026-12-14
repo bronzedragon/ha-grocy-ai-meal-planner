@@ -181,8 +181,10 @@ class Inventory:
                             'shortfalls': result['shortfall_count'], 'expiring': result['expiring_count'],
                             'unknown': bool(result['warnings']),
                             'shortfall_products': [d['product'][:60] for d in result['ingredients'] if d['shortfall'] > 0][:5]})
-        order = {'covered': 0, 'unknown': 1, 'shortfall': 2}
-        choices.sort(key=lambda r: (r['unknown'], order[r['stock_status']], r['shortfalls'],
+        # Unknown requirements are not evidence of sufficient stock. Prefer
+        # verified coverage, then measurable shortages, then unknown coverage.
+        order = {'covered': 0, 'shortfall': 1, 'unknown': 2}
+        choices.sort(key=lambda r: (order[r['stock_status']], r['ingredients'] == 0, r['unknown'], r['shortfalls'],
                                     -(r['covered']/max(1,r['ingredients'])), -r['expiring'],
                                     r['id'] in recent, r['id']))
         return choices[:limit]

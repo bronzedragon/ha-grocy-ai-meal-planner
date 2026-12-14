@@ -2,11 +2,19 @@
 
 ![Grocy AI Meal Planner icon](custom_components/grocy_ai_meal_planner/brand/icon.png)
 
-Version 0.3.10 — reduced small-model shortlist
+Version 0.4.0 — explicit meal-role classification
 
 [![HACS / Marketplace validation](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hacs.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hacs.yml) [![Hassfest](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hassfest.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/hassfest.yml) [![Planner tests](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/tests.yml/badge.svg)](https://github.com/bronzedragon/ha-grocy-ai-meal-planner/actions/workflows/tests.yml)
 
 Local AI-powered meal planning for Home Assistant and Grocy. Uses an Ollama-compatible server, including Hailo-Ollama. The LLM selects existing recipe IDs only and receives no Grocy API credentials or write tools. The integration creates approved meal entries without consuming stock, modifying recipes or creating shopping lists.
+
+## Meal-role classification (required for planning)
+
+Grocy's recipe API returns Userfields alongside recipes. Create a **recipe** Userfield with internal name `meal_roles`, type Text, and enter comma-separated roles such as `Breakfast`, `Lunch, Dinner`, or `Dinner`. Use `Side dish`, `Dessert`, `Snack`, `Ingredient`, `Sub-recipe`, `Beverage`, or `Excluded` for recipes that must not occupy a standalone meal slot. Values are case-insensitive; semicolon-separated and list values are also accepted. Unknown values or a combination of standalone and non-meal tags are excluded. Blank/missing fields are unclassified.
+
+Existing integration recipe ID allowlists remain supported: an unclassified normal recipe is eligible only in explicitly listed roles; an existing list also restricts tagged recipes for that role. Explicit conflicting, excluded, malformed or non-normal recipes cannot be overridden by allowlists. Omit a role from the allowlists to use all recipes tagged for that role. A role mapped to an empty list excludes all recipes for that role. No recipe names are automatically interpreted as classification, and the integration never writes Grocy Userfields.
+
+Use Developer Tools → Actions → `grocy_ai_meal_planner.recipe_catalog` with empty data to retrieve counts and each recipe's ID, name, classification and eligible roles. No LLM request is needed. If no eligible non-repeating recipes remain for a slot, generation pauses with an explanatory message. On resume, saved draft selections are checked against current classification and inventory; ineligible selections are removed. Existing drafts can resume after Grocy metadata is updated, without changing planner settings. Changing the integration's recipe allowlist still requires discarding an incompatible draft. Approval checks eligibility again before writing. Verified covered stock is ranked first, measurable shortages second, and unknown coverage last; unknown is not proof of availability. The existing explicit ranked fallback opt-in and nonempty role allowlist requirement remains in force.
 
 ## Shared LLM server
 
@@ -16,7 +24,7 @@ For troubleshooting rejected model responses, `debug_model_output: true` on the 
 
 ## Small-model shortlist
 
-Version 0.3.10 ranks eligible recipes in Python and transmits at most three options per meal, reduced to two on retry. The prompt frames selection as a draft recommendation for review. Rejected row responses are distinguished from model refusals and out-of-shortlist labels. Opt-in `debug_model_output` logs the exact transmitted candidate rows alongside rejected output; recipe names may be private, so redact before sharing. Matching remains strict: a misspelled or otherwise changed row is not a valid selection, and refusals do not become AI selections. Meal-role classification is still not automatic; configure role-specific recipe ID allowlists to exclude desserts or other unsuitable recipes. Draft checkpoints, fallback restrictions and the five-minute default inference timeout are unchanged.
+Version 0.3.10 ranks eligible recipes in Python and transmits at most three options per meal, reduced to two on retry. The prompt frames selection as a draft recommendation for review. Rejected row responses are distinguished from model refusals and out-of-shortlist labels. Opt-in `debug_model_output` logs the exact transmitted candidate rows alongside rejected output; recipe names may be private, so redact before sharing. Matching remains strict: a misspelled or otherwise changed row is not a valid selection, and refusals do not become AI selections. Meal-role eligibility is now enforced as described above; automatic classification is not implemented. Draft checkpoints, fallback restrictions and the five-minute default inference timeout are unchanged.
 
 ## Exact option-row responses
 

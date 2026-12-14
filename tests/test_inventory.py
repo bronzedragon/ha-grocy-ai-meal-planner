@@ -79,3 +79,12 @@ class TestInventory(unittest.TestCase):
         inv = self.build()
         self.assertEqual([r['id'] for r in inv.candidates(None,{1},3,date(2026,12,14))], [2])
         self.assertEqual(inv.candidates(None,{1,2},3,date(2026,12,14)), [])
+
+    def test_unknown_empty_requirements_rank_below_measurable_shortage(self):
+        inv = self.build(stock=[], recipes=[
+            {'id':1,'name':'Soup','type':'normal','base_servings':2},
+            {'id':2,'name':'Empty recipe','type':'normal','base_servings':1}],
+            positions=[{'recipe_id':1,'product_id':10,'amount':200,'qu_id':2}])
+        choices = inv.candidates(None, set(), 3, date(2026,12,14))
+        self.assertEqual([r['id'] for r in choices], [1,2])
+        self.assertEqual([r['stock_status'] for r in choices], ['shortfall','unknown'])

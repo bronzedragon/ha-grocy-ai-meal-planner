@@ -73,3 +73,7 @@ acknowledge_reconciliation:
       required: true
       selector:
         text:
+
+recipe_catalog:
+  name: Inspect recipe classification
+  description: Return a read-only catalog of recipe IDs, explicit classifications and effective meal-role eligibility. No AI inference or Grocy writes.
